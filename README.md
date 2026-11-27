@@ -5,6 +5,7 @@
 <img src="images/screenshot.png" alt="my-tui running pi, with the session list on the left and the terminal on the right." width="720" />
 
 A minimal, terminal-first session orchestrator for bring-your-own CLI agent harnesses.
+Currently supported on macOS and Linux.
 
 ## Non-goals
 
@@ -16,6 +17,8 @@ A minimal, terminal-first session orchestrator for bring-your-own CLI agent harn
 - No attempt to replace Ghostty or iTerm or Warp as a daily terminal
 
 ## Install
+
+Linux users can download a version from the [releases page](https://github.com/rogerwcpt/weissdigital-my-tui/releases).
 
 ### macOS
 
