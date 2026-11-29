@@ -47,8 +47,6 @@ The release archive is the other route. Download `my-tui-<version>-osx-arm64.tar
 dotnet run --project src/MyTui
 ```
 
-F9 or Cmd+K opens the Command Palette, where you will find all the commands in one list, grouped by area. Type to filter, then press Enter to run the selected command. It works even while a terminal session is running. Cmd+K reaches my-tui only when the host terminal forwards it. Ghostty binds Cmd+K to clear the screen by default; `keybind = cmd+k=unbind` in the Ghostty config lets my-tui see that key. F10 quits my-tui, Norton Commander-style, asking first if any terminal session or script is running. A session that is executing a command shows a slow cursor pulse, cycling through `▁ → ▄ → █ → ▄` every 700 ms, right-aligned just before the close × in the Sessions list. The quit question names that session. F1 hides or shows the Sessions panel. F2 hides or shows the Terminal tab. F3 hides or shows the Files tab. F4 hides or shows Preview.
-
 ### Commands
 
 Host terminals and agent CLIs swallow most key chords, so most commands are in the palette only. my-tui keeps these Norton Commander-style keys, plus Ctrl+Shift+C and Ctrl+Shift+V for copy and paste when your host terminal passes them through:
