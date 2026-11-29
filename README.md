@@ -60,12 +60,6 @@ Host terminals and agent CLIs swallow most key chords, so most commands are in t
 | Ctrl+Option+1 … 9 | Focus sessions 1–9 | Focus sessions 1–9 | Focus sessions 1–9 |
 | Ctrl+Option+0 | Focus session 10 | Focus session 10 | Focus session 10 |
 
-F2 shows the Terminal tab, and hides the center panel when that tab is already showing. F3 does the same for the Files tab. F4 toggles Preview. F11 maximizes the focused panel, or restores it when that panel is already maximized. F12 returns to the default layout: Sessions and the center panel visible, Preview closed, and Sessions at its default width. These keys work from any panel, including a running terminal. F5, F6, F7, and F8 follow keyboard focus, not just the selected tab. F5 duplicates the session while Sessions has focus. While Files has focus, F5 copies the selected file or folder and F6 moves it. Both ask for a destination folder inside the session directory. Escape cancels. An existing name is left in place, and a folder is not copied or moved into itself. Removing a session always asks for confirmation and does not delete its files; running sessions or scripts are stopped only after confirmation. File deletion is permanent (not Trash), and deleting a folder includes its contents. Both confirmations default to **Cancel**; Escape also cancels. Renaming, from the Command Palette, does not overwrite existing files or folders. F7 asks for a folder name. The new folder is created inside the selected folder, or in the same folder as the selected file. With nothing selected, it is created in the session directory. An existing file or folder is left in place. Escape cancels.
-
-The session list shows a number in front of each name. Ctrl+Option and that number focus the session from any panel, including a running terminal. Ctrl+Option+1 focuses session 1, through Ctrl+Option+9 for session 9. Ctrl+Option+0 focuses session 10. Sessions after 10 keep their numbers. Alt+Up and Alt+Down reorder the list, which changes which session a number focuses. Command+number stays with the host terminal's own tabs. Ghostty and iTerm deliver Ctrl+Option+number through the keyboard protocol Terminal.Gui turns on. Option is the Alt key.
-
-F9 lists every session under **Go to**, with the same number and, for the first ten, the Ctrl+Option chord. Press that number while the filter is empty, or highlight the row and press Enter. The palette closes and that session is focused. 0 focuses session 10. Later sessions stay in the list and open from their row.
-
 | Group | Command | What it does |
 | --- | --- | --- |
 | Go to | Session name (Ctrl+Option+number) | Focus that session and close the palette. 1–9 and 0 do this while the filter is empty. |
@@ -109,6 +103,9 @@ F9 lists every session under **Go to**, with the same number and, for the first 
 
 Drag in a preview to select text; releasing copies it, as in the terminal. The copy mark on a code block copies that block. Either one shows Copied. Double-click selects a word and triple-click a line in plain-text previews. In plain-text previews, Ctrl+A selects all and Shift+Left/Right extends the selection. Previews are read-only: Ctrl+Shift+V pastes into the session's terminal, not the file.
 
+File previews check for external changes every half second while visible. Text and Markdown refresh without jumping to the top or following appended content. The scroll position is preserved, or clamped to the remaining content if the file becomes shorter.
+
+Drag the vertical border between Sessions and the main panel to resize the session list. The width is kept while you hide or maximize panels, and it is saved for the next launch. Restore layout returns Sessions to its default width. Both panels keep a minimum width, and the terminal resizes to fit.
 Drag the vertical border between Sessions and the main panel, or between the main panel and Preview, to resize them. Both widths are kept while you hide or maximize panels, and saved for the next launch. Restore layout returns Sessions and Preview to their default widths. Each panel keeps a minimum width, and the terminal resizes to fit.
 
 Alt+Up and Alt+Down reorder sessions in the list. **Sort Sessions by Name** sorts the list case-insensitively on demand; manual reordering still works afterward. Either change renumbers the Ctrl+Option session chords. Shift+PageUp and Shift+PageDown scroll terminal history; Shift+Home goes to the top and Shift+End returns to the prompt. The mouse wheel scrolls shell history or is passed to a full-screen program.
