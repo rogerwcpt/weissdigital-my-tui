@@ -33,6 +33,8 @@ internal sealed class SessionScreen : IDisposable
     private readonly PanelCaption _previewCaption;
     private readonly SessionSplitter _sessionSplitter;
     private int _sessionsWidth = SessionSplitter.DefaultWidth;
+    private readonly PreviewSplitter _previewSplitter;
+    private int? _previewWidth;
     private readonly Tabs _tabs;
     private readonly PreviewMarkdown _markdown;
     private readonly PreviewTextView _text;
@@ -349,6 +351,7 @@ internal sealed class SessionScreen : IDisposable
         _contentCaption = PanelCaption.Attach(Content, () => ToggleMaximize(MaximizedPanel.Content), MinimizeContent);
         _previewCaption = PanelCaption.Attach(_preview, () => ToggleMaximize(MaximizedPanel.Preview), MinimizePreview);
         _sessionSplitter = new SessionSplitter(Sessions, Content, ResizeSessions, CommitSessionsWidth);
+        _previewSplitter = new PreviewSplitter(_preview, ResizePreview, CommitPreviewWidth);
         ApplyLayout();
     }
 
@@ -383,6 +386,12 @@ internal sealed class SessionScreen : IDisposable
         if (_manager.SessionsWidth is int width)
         {
             _sessionsWidth = width;
+            customWidth = true;
+        }
+
+        if (_manager.PreviewWidth is int previewWidth)
+        {
+            _previewWidth = previewWidth;
             customWidth = true;
         }
 
@@ -969,6 +978,7 @@ internal sealed class SessionScreen : IDisposable
 
         _disposed = true;
         _sessionSplitter.Dispose();
+        _previewSplitter.Dispose();
         if (_app.Mouse is { } mouse)
         {
             mouse.MouseEvent -= OnAppMouse;
@@ -1971,6 +1981,8 @@ internal sealed class SessionScreen : IDisposable
         _maximized = MaximizedPanel.None;
         _sessionsWidth = SessionSplitter.DefaultWidth;
         _manager?.SetSessionsWidth(null);
+        _previewWidth = null;
+        _manager?.SetPreviewWidth(null);
         // Hiding Preview can transfer focus into Files and select its first row.
         // Do not let that implicit selection reopen the panel we just closed.
         bool updating = _updating;
@@ -2215,10 +2227,40 @@ internal sealed class SessionScreen : IDisposable
         }
     }
 
+    private void ResizePreview(int width)
+    {
+        if (_modal || _disposed)
+        {
+            return;
+        }
+
+        int available = Content.Viewport.Width;
+        _previewWidth = PreviewSplitter.ClampWidth(width, available > 0 ? available : 80);
+        ApplyLayout();
+        _grid.Repaint();
+    }
+
+    private void CommitPreviewWidth()
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _manager.SetPreviewWidth(_previewWidth);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
     private void ApplyLayout()
     {
         WorkspaceLayout layout = WorkspaceLayout.Compute(_sessionsHidden, _contentHidden, _previewOpen, _maximized);
         _sessionSplitter.Active = layout.SessionsVisible && layout.ContentVisible;
+        _previewSplitter.Active = layout.TabsVisible && layout.PreviewVisible;
         Sessions.Visible = layout.SessionsVisible;
         Sessions.X = 0;
         Sessions.Y = 0;
@@ -2248,7 +2290,7 @@ internal sealed class SessionScreen : IDisposable
         }
         else if (layout.PreviewVisible)
         {
-            _tabs.Width = Dim.Percent(60);
+            _tabs.Width = Dim.Func(_ => PreviewSplitter.TabsWidth(_previewWidth, Content.Viewport.Width));
             _preview.Visible = true;
             _preview.X = Pos.Right(_tabs);
             _preview.Y = 0;

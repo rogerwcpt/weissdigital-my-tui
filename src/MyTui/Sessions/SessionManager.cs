@@ -11,6 +11,9 @@ internal sealed class SessionManager
     /// <summary>Saved Sessions panel width. Missing means the default width.</summary>
     internal int? SessionsWidth { get; private set; }
 
+    /// <summary>Saved Preview panel width. Missing means the default 40% share.</summary>
+    internal int? PreviewWidth { get; private set; }
+
     private SessionManager(StateStore store) => _store = store;
 
     internal IReadOnlyList<Session> Sessions => _sessions;
@@ -40,6 +43,7 @@ internal sealed class SessionManager
             string.Equals(session.Id.ToString("D"), state.LastFocusedSessionId, StringComparison.OrdinalIgnoreCase));
         manager._focused = index >= 0 ? index : 0;
         manager.SessionsWidth = state.SessionsWidth is > 0 ? state.SessionsWidth : null;
+        manager.PreviewWidth = state.PreviewWidth is > 0 ? state.PreviewWidth : null;
         return manager;
     }
 
@@ -192,6 +196,22 @@ internal sealed class SessionManager
         Save();
     }
 
+    internal void SetPreviewWidth(int? width)
+    {
+        if (width is <= 0)
+        {
+            width = null;
+        }
+
+        if (width == PreviewWidth)
+        {
+            return;
+        }
+
+        PreviewWidth = width;
+        Save();
+    }
+
     private void Save() => _store.Save(Snapshot());
 
     private PersistedState Snapshot()
@@ -201,6 +221,7 @@ internal sealed class SessionManager
             LastFocusedSessionId = Focused?.Id.ToString("D"),
             LastFocusedTab = SessionTabNames.Format(Focused?.Tab ?? SessionTab.Terminal),
             SessionsWidth = SessionsWidth,
+            PreviewWidth = PreviewWidth,
         };
         foreach (Session session in _sessions)
         {

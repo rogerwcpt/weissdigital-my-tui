@@ -325,6 +325,39 @@ public class LayoutCommandTests
         }
     }
 
+    [Fact]
+    public void DraggedPreviewWidthSurvivesRelaunchUntilRestoreLayout()
+    {
+        string directory = Directory.CreateTempSubdirectory("my-tui-preview-width").FullName;
+        try
+        {
+            int dragged;
+            using (var first = new TestWorkspace(directory))
+            {
+                first.Run("Toggle Preview Panel");
+                int initial = first.Preview.Frame.Width;
+                first.ResizePreview(-10);
+                dragged = initial + 10;
+                Assert.Equal(dragged, first.Preview.Frame.Width);
+                Assert.Equal(dragged, SessionManager.Load(first.StatePath).PreviewWidth);
+            }
+
+            using (var second = new TestWorkspace(directory, createSession: false))
+            {
+                second.Run("Toggle Preview Panel");
+                Assert.Equal(dragged, second.Preview.Frame.Width);
+                second.Run("Restore layout");
+                Assert.Null(SessionManager.Load(second.StatePath).PreviewWidth);
+                second.Run("Toggle Preview Panel");
+                Assert.Equal(PreviewSplitter.DefaultWidth(second.Screen.Content.Viewport.Width), second.Preview.Frame.Width);
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private sealed class TestWorkspace : IDisposable
     {
         private readonly string _directory;
@@ -382,6 +415,23 @@ public class LayoutCommandTests
             Send(start, MouseFlags.LeftButtonPressed);
             Send(start with { X = start.X + 16 }, MouseFlags.LeftButtonPressed | MouseFlags.PositionReport);
             Send(start with { X = start.X + 16 }, MouseFlags.LeftButtonReleased);
+
+            void Send(Point point, MouseFlags flags) => border.NewMouseEvent(new Mouse
+            {
+                View = border,
+                ScreenPosition = point,
+                Position = border.ScreenToViewport(point),
+                Flags = flags,
+            });
+        }
+
+        internal void ResizePreview(int deltaX)
+        {
+            View border = Preview.Border.GetOrCreateView();
+            Point start = border.ViewportToScreen(new Point(0, 5));
+            Send(start, MouseFlags.LeftButtonPressed);
+            Send(start with { X = start.X + deltaX }, MouseFlags.LeftButtonPressed | MouseFlags.PositionReport);
+            Send(start with { X = start.X + deltaX }, MouseFlags.LeftButtonReleased);
 
             void Send(Point point, MouseFlags flags) => border.NewMouseEvent(new Mouse
             {

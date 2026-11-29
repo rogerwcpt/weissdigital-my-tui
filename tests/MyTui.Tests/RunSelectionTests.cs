@@ -2,6 +2,8 @@ using System.Reflection;
 using MyTui.Sessions;
 using MyTui.UI;
 using Terminal.Gui.App;
+using Terminal.Gui.Input;
+using Terminal.Gui.Drivers;
 using Terminal.Gui.ViewBase;
 using Terminal.Gui.Views;
 
@@ -42,6 +44,41 @@ public class RunSelectionTests
             8000));
     }
 
+    [UnixFact]
+    public void SelectedTerminalTextRunsInADuplicateSession()
+    {
+        using var workspace = new TestWorkspace("echo hello");
+        workspace.Screen.ExecuteCommand("start");
+        var original = workspace.Grid.Session!;
+        const string command = "echo terminal-selection > result.txt";
+        original.Submit("printf '\\033[2J\\033[H" + command + "'");
+        Assert.True(SpinWait.SpinUntil(
+            () => original.CopyRange(0, 0, command.Length - 1, 0) == command, 8000));
+
+        workspace.Grid.NewMouseEvent(new Mouse
+        {
+            Position = new System.Drawing.Point(0, 0),
+            Flags = MouseFlags.LeftButtonPressed,
+        });
+        workspace.Grid.NewMouseEvent(new Mouse
+        {
+            Position = new System.Drawing.Point(command.Length - 1, 0),
+            Flags = MouseFlags.LeftButtonReleased,
+        });
+        Assert.Equal(command, workspace.Grid.SelectionText());
+        Assert.False(File.Exists(workspace.ResultPath));
+
+        workspace.RunSelectionFromPalette();
+
+        Assert.Equal("Running in test-2", workspace.Footer);
+        Assert.Equal(2, workspace.Sessions.Source!.Count);
+        Assert.NotSame(original, workspace.Grid.Session);
+        Assert.True(original.IsRunning);
+        Assert.True(SpinWait.SpinUntil(
+            () => File.Exists(workspace.ResultPath)
+                && File.ReadAllText(workspace.ResultPath) == "terminal-selection\n", 8000));
+    }
+
     private static string LabelAt(ListView list, int index)
     {
         object source = list.Source ?? throw new InvalidOperationException("Session list has no source.");
@@ -58,21 +95,26 @@ public class RunSelectionTests
     {
         private readonly string _directory = Directory.CreateTempSubdirectory("my-tui-run-selection").FullName;
         private readonly IApplication _app = Application.Create();
-        private readonly View _parent;
+        private readonly Window _parent;
+        private readonly SessionToken _token;
 
         internal TestWorkspace(string command)
         {
             File.WriteAllText(Path.Combine(_directory, "command.sh"), command + "\n");
             string state = Path.Combine(_directory, "state.json");
             SessionManager.Load(state).Create("test", _directory, "/bin/sh", []);
+            _app.Init(DriverRegistry.Names.ANSI);
+            _app.Driver!.SetScreenSize(100, 30);
             Screen = new SessionScreen(_app);
-            _parent = new View { App = _app, Width = 100, Height = 30, CanFocus = true };
+            _parent = new Window();
             _parent.Add(Screen.Sessions, Screen.Content);
-            _parent.Layout();
+            _token = _app.Begin(_parent)!;
             Screen.Start(state);
+            _app.LayoutAndDraw();
         }
 
         internal SessionScreen Screen { get; }
+        internal string ResultPath => Path.Combine(_directory, "result.txt");
         internal ListView Sessions => Screen.Sessions.SubViews.OfType<ListView>().Single();
         internal string Footer => Screen.Sessions.SubViews.OfType<Label>().Single().Text.ToString()!;
         internal Label CopyToast => Preview.SubViews.OfType<Label>().Single(label => label.Text == " Copied ");
@@ -80,6 +122,28 @@ public class RunSelectionTests
         internal PreviewTextView Text => Preview.SubViews.OfType<PreviewTextView>().Single();
         internal CellGridView Grid => Screen.Content.SubViews.OfType<Tabs>().Single()
             .SubViews.SelectMany(view => view.SubViews).OfType<CellGridView>().Single();
+
+        internal void RunSelectionFromPalette()
+        {
+            bool seen = false;
+            object timeout = _app.AddTimeout(TimeSpan.FromMilliseconds(1), () =>
+            {
+                var dialog = Assert.IsAssignableFrom<Dialog>(_app.TopRunnableView);
+                seen = true;
+                dialog.SubViews.OfType<TextField>().Single().Text = "run the selected";
+                dialog.NewKeyDownEvent(Key.Enter);
+                return false;
+            })!;
+            try
+            {
+                Assert.True(Grid.NewKeyDownEvent(Key.F9));
+                Assert.True(seen);
+            }
+            finally
+            {
+                _app.RemoveTimeout(timeout);
+            }
+        }
 
         internal void Select(string name)
         {
@@ -91,6 +155,7 @@ public class RunSelectionTests
         public void Dispose()
         {
             Screen.Dispose();
+            _app.End(_token);
             _parent.Dispose();
             _app.Dispose();
             Directory.Delete(_directory, recursive: true);
