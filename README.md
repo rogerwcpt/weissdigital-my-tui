@@ -17,6 +17,17 @@ A minimal, terminal-first session orchestrator for bring-your-own CLI agent harn
 
 ## Install
 
+### NuGet tool (macOS and Linux)
+
+With the .NET 10 SDK installed on Apple silicon macOS or Linux x64:
+
+```sh
+dotnet tool install --global my-tui
+my-tui
+```
+
+To upgrade, run `dotnet tool update --global my-tui`. Ensure `~/.dotnet/tools` is on your PATH. Unlike the release archives, the tool requires the .NET 10 runtime; it includes the native VT library and the macOS PTY shim, so no Homebrew install or separate release download is needed. Windows, Intel Macs, and Linux ARM are not supported.
+
 ### macOS
 
 Apple silicon:
@@ -160,3 +171,27 @@ dotnet publish src/MyTui -c Release -r linux-x64 --self-contained
 ```
 
 On macOS the publish step ad-hoc signs `my-tui` and the dylib. If Gatekeeper blocks a copied binary, `xattr -d com.apple.quarantine my-tui`. The Linux build is `linux-x64`, which is the RID the VT library ships. It does not need libicu.
+
+### NuGet publishing setup
+
+`.github/workflows/nuget.yml` runs after a successful `release` workflow on `main`. It checks out the released commit, uses the matching release tag as the package version (for example, `v0.1.18` becomes `0.1.18`), and packs and publishes `my-tui` to nuget.org. Release downloads and Homebrew are unchanged. It uses `workflow_run` because releases created with GitHub's `GITHUB_TOKEN` do not trigger another workflow's `release` event.
+
+Configure this before merging the NuGet workflow:
+
+1. In the repository's **Settings > Environments**, create an environment named `nuget`. Add required reviewers if you want to approve each publication.
+2. In **Settings > Secrets and variables > Actions > Variables**, add `NUGET_USER` with your **nuget.org username**, not your email or GitHub username unless they are the same.
+3. On **nuget.org > your username > Trusted Publishing**, add a GitHub policy with repository owner `rogerwcpt`, repository `weissdigital-my-tui`, workflow file **`nuget.yml`** (filename only), and environment **`nuget`**. Select the NuGet account or organization that should own the package. If package scopes are shown, allow **new packages and new versions** for **`my-tui`**; the first publication creates the package.
+
+No `NUGET_API_KEY` repository secret is needed: `NuGet/login@v1` exchanges GitHub's OIDC token for a short-lived API key immediately before pushing. The job has `id-token: write`, while repository access is read-only.
+
+After merging, the next successful release automatically starts NuGet publishing. To retry or publish an existing release, open **Actions > NuGet > Run workflow**, run from `main`, and enter its exact tag, such as `v0.1.18`. An already-published package version is skipped; nuget.org does not allow replacing its contents.
+
+For a local package build, use **macOS on Apple silicon** so the signed PTY shim is included:
+
+```sh
+dotnet pack src/MyTui/MyTui.csproj -c Release -p:Version=0.1.18 --output ./artifacts/nuget
+dotnet tool install my-tui --tool-path ./artifacts/tools --add-source ./artifacts/nuget --version 0.1.18
+./artifacts/tools/my-tui
+```
+
+A Linux-only local pack can run on Linux but lacks the macOS shim; do not publish it as the cross-platform package. The workflow checks for both supported platforms' native libraries and installs the packed tool before publishing. Its package artifact is also available from the workflow run.
