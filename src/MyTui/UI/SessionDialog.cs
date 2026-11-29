@@ -1,3 +1,4 @@
+using System.Text;
 using MyTui.Sessions;
 using Terminal.Gui.App;
 using Terminal.Gui.Input;
@@ -50,7 +51,7 @@ internal static class SessionDialog
                 return "Command is empty.";
             }
 
-            if (!Directory.Exists(Read(cwd.Input)))
+            if (!Directory.Exists(NormalizeCwd(Read(cwd.Input))))
             {
                 return "cwd is not a directory.";
             }
@@ -93,7 +94,7 @@ internal static class SessionDialog
                 return null;
             }
 
-            return new SessionDraft(Read(name.Input), Read(cwd.Input), Read(command.Input), Read(args.Input));
+            return new SessionDraft(Read(name.Input), NormalizeCwd(Read(cwd.Input)), Read(command.Input), Read(args.Input));
         }
         finally
         {
@@ -154,6 +155,38 @@ internal static class SessionDialog
         {
             dialog.Dispose();
         }
+    }
+
+    internal static string NormalizeCwd(string text)
+    {
+        string path = text.Trim();
+        if (Directory.Exists(path))
+        {
+            return path;
+        }
+
+        if (path.Length >= 2 && path[0] is '"' or '\'' && path[^1] == path[0])
+        {
+            path = path[1..^1];
+        }
+
+        if (OperatingSystem.IsWindows() || Directory.Exists(path))
+        {
+            return path;
+        }
+
+        var unescaped = new StringBuilder(path.Length);
+        for (int index = 0; index < path.Length; index++)
+        {
+            if (path[index] == '\\' && index + 1 < path.Length)
+            {
+                index++;
+            }
+
+            unescaped.Append(path[index]);
+        }
+
+        return unescaped.ToString();
     }
 
     private static string Read(TextField field) => field.Text?.ToString()?.Trim() ?? "";

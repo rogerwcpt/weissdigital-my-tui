@@ -1,5 +1,6 @@
 using Terminal.Gui.App;
 using Terminal.Gui.Input;
+using Terminal.Gui.ViewBase;
 using Terminal.Gui.Views;
 
 namespace MyTui.UI;
@@ -22,6 +23,78 @@ internal static class FolderDialog
 
         var table = dialog.SubViews.SelectMany(view => view.SubViews).OfType<TableView>().Single();
         table.KeyDown += (_, key) => Navigate(table, key);
+        Button? accept = dialog.Buttons.FirstOrDefault(button => button.IsDefault);
+        var go = new Button { Text = "Goto folder" };
+        go.Accepting += (_, args) =>
+        {
+            args.Handled = true;
+            if (dialog.App is not { } app)
+            {
+                return;
+            }
+
+            using var prompt = CreateGotoDialog(dialog, app);
+            app.Run(prompt);
+            table.SetFocus();
+        };
+        dialog.AddButton(go);
+        go.IsDefault = false;
+        if (accept is not null)
+        {
+            accept.IsDefault = true;
+            dialog.DefaultAcceptView = accept;
+        }
+
+        return dialog;
+    }
+
+    internal static Dialog CreateGotoDialog(OpenDialog browser, IApplication app)
+    {
+        var dialog = new Dialog
+        {
+            Title = "Goto folder",
+            Width = 68,
+            Height = 8,
+        };
+        var label = new Label { Text = "Path", X = 0, Y = 0, CanFocus = false };
+        var path = new TextField
+        {
+            Text = browser.Path ?? "",
+            X = 6,
+            Y = 0,
+            Width = Dim.Fill(),
+        };
+        var error = new Label
+        {
+            X = 0,
+            Y = 2,
+            Width = Dim.Fill(),
+            Height = 2,
+            CanFocus = false,
+        };
+        dialog.Add(label, path, error);
+        dialog.Accepting += (_, args) =>
+        {
+            string directory = SessionDialog.NormalizeCwd(path.Text);
+            if (!Directory.Exists(directory))
+            {
+                error.Text = "Path is not a directory.";
+                args.Handled = true;
+                dialog.Result = null;
+                path.SetFocus();
+                return;
+            }
+
+            browser.Path = Path.GetFullPath(directory);
+        };
+        dialog.AddButton(new Button { Text = "Cancel" });
+        dialog.AddButton(new Button { Text = "Go", IsDefault = true });
+        CloseDialog.CancelOnEsc(dialog, app);
+        dialog.Initialized += (_, _) =>
+        {
+            path.SetFocus();
+            path.SelectAll();
+        };
         return dialog;
     }
 
