@@ -14,6 +14,7 @@
     <Authors>Roger Weiss</Authors>
     <Description>A terminal-first session orchestrator for bring-your-own CLI agent harnesses. Supports Apple silicon macOS and Linux x64.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageProjectUrl>https://github.com/rogerwcpt/weissdigital-my-tui</PackageProjectUrl>
     <RepositoryUrl>https://github.com/rogerwcpt/weissdigital-my-tui</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
@@ -23,6 +24,7 @@
     <PackageReference Include="DeBlasis.GhosttyVt" Version="1.4.1" />
     <PackageReference Include="Terminal.Gui" Version="2.5.0" />
     <None Include="../../LICENSE" Pack="true" PackagePath="" />
+    <None Update="README.md" Pack="true" PackagePath="" />
   </ItemGroup>
 
   <Target Name="BuildPtyShim" AfterTargets="Build" Condition="$([MSBuild]::IsOSPlatform('OSX')) and ('$(RuntimeIdentifier)' == '' or $([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('osx')))">
