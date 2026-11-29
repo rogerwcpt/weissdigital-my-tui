@@ -71,7 +71,27 @@
 
         <section class="chapter" aria-labelledby="install">
           <h2 id="install">Install</h2>
-          <p class="deck">Apple silicon.</p>
+          <p class="deck">Apple silicon macOS or Linux x64.</p>
+          <h3>NuGet tool</h3>
+          <p>Install directly from <a href="https://www.nuget.org/packages/my-tui">nuget.org</a>, without Homebrew or a release download.</p>
+          <h3>Prerequisites</h3>
+          <ul>
+            <li>Apple silicon macOS or Linux x64. Windows, Intel Macs, and Linux ARM are not supported.</li>
+            <li>The <a href="https://dotnet.microsoft.com/en-us/download/dotnet/10.0">.NET 10 SDK</a> for your operating system and CPU architecture. It includes the .NET 10 runtime required to run the tool.</li>
+            <li>A terminal and a shell, such as <code>zsh</code> or <code>bash</code>.</li>
+            <li>Any CLI agent tools you want to run must be installed and configured separately; my-tui does not include an agent harness or model.</li>
+          </ul>
+          <h3>Install and launch</h3>
+          <pre><code>dotnet tool install --global my-tui
+my-tui</code></pre>
+          <p>The install command downloads the latest stable version from nuget.org. The package includes the native VT library and the macOS PTY shim.</p>
+          <p>If <code>my-tui</code> is not found, add <code>~/.dotnet/tools</code> to your PATH in your shell startup file (for example, <code>~/.zshrc</code> or <code>~/.bashrc</code>), then open a new terminal:</p>
+          <pre><code>export PATH="$PATH:$HOME/.dotnet/tools"</code></pre>
+          <p>Press <strong>F9</strong> to open the Command Palette and choose <strong>New session</strong> or <strong>Open folder</strong>. Press <strong>F10</strong> to quit.</p>
+          <h3>Update</h3>
+          <pre><code>dotnet tool update --global my-tui</code></pre>
+          <h3>Homebrew (macOS)</h3>
+          <p>Apple silicon.</p>
           <pre><code>brew trust rogerwcpt/my-tui
 brew install rogerwcpt/my-tui/my-tui</code></pre>
           <p>Homebrew keeps <code>libmytui_pty.dylib</code> beside the real binary and puts <code>my-tui</code> on your PATH. Trust is once per machine.</p>
