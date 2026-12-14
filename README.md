@@ -17,7 +17,41 @@ A minimal, terminal-first session orchestrator for bring-your-own CLI agent harn
 
 ## Install
 
-### macOS
+### NuGet tool (macOS and Linux)
+
+Install directly from [nuget.org](https://www.nuget.org/packages/my-tui), without Homebrew or a release download.
+
+#### Prerequisites
+
+- **Apple silicon macOS or Linux x64.** Windows, Intel Macs, and Linux ARM are not supported.
+- The **[.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)** for your operating system and CPU architecture. It includes the .NET 10 runtime required to run the tool.
+- A terminal and a shell, such as `zsh` or `bash`.
+- Any CLI agent tools you want to run must be installed and configured separately; my-tui does not include an agent harness or model.
+
+#### Install and launch
+
+```sh
+dotnet tool install --global my-tui
+my-tui
+```
+
+The install command downloads the latest stable version from nuget.org. The package includes the native VT library and the macOS PTY shim.
+
+If `my-tui` is not found, add `~/.dotnet/tools` to your PATH in your shell startup file (for example, `~/.zshrc` or `~/.bashrc`), then open a new terminal:
+
+```sh
+export PATH="$PATH:$HOME/.dotnet/tools"
+```
+
+Press **F9** to open the Command Palette and choose **New session** or **Open folder**. Press **F10** to quit.
+
+#### Update
+
+```sh
+dotnet tool update --global my-tui
+```
+
+### Homebrew (macOS)
 
 Apple silicon:
 
@@ -35,8 +69,6 @@ The release archive is the other route. Download `my-tui-<version>-osx-arm64.tar
 ```
 dotnet run --project src/MyTui
 ```
-
-F9 or Cmd+K opens the Command Palette, where you will find all the commands in one list, grouped by area. Type to filter, then press Enter to run the selected command. It works even while a terminal session is running. Cmd+K reaches my-tui only when the host terminal forwards it. Ghostty binds Cmd+K to clear the screen by default; `keybind = cmd+k=unbind` in the Ghostty config lets my-tui see that key. F10 quits my-tui, Norton Commander-style, asking first if any terminal session or script is running. A session that is executing a command shows a slow cursor pulse, cycling through `▁ → ▄ → █ → ▄` every 700 ms, right-aligned just before the close × in the Sessions list. The quit question names that session. F1 hides or shows the Sessions panel. F2 hides or shows the Terminal tab. F3 hides or shows the Files tab. F4 hides or shows Preview.
 
 ### Commands
 
@@ -160,3 +192,27 @@ dotnet publish src/MyTui -c Release -r linux-x64 --self-contained
 ```
 
 On macOS the publish step ad-hoc signs `my-tui` and the dylib. If Gatekeeper blocks a copied binary, `xattr -d com.apple.quarantine my-tui`. The Linux build is `linux-x64`, which is the RID the VT library ships. It does not need libicu.
+
+### NuGet publishing setup
+
+`.github/workflows/nuget.yml` runs after a successful `release` workflow on `main`. It checks out the released commit, uses the matching release tag as the package version (for example, `v0.1.18` becomes `0.1.18`), and packs and publishes `my-tui` to nuget.org. Release downloads and Homebrew are unchanged. It uses `workflow_run` because releases created with GitHub's `GITHUB_TOKEN` do not trigger another workflow's `release` event.
+
+Configure this before merging the NuGet workflow:
+
+1. In the repository's **Settings > Environments**, create an environment named `nuget`. Add required reviewers if you want to approve each publication.
+2. In **Settings > Secrets and variables > Actions > Variables**, add `NUGET_USER` with your **nuget.org username**, not your email or GitHub username unless they are the same.
+3. On **nuget.org > your username > Trusted Publishing**, add a GitHub policy with repository owner `rogerwcpt`, repository `weissdigital-my-tui`, workflow file **`nuget.yml`** (filename only), and environment **`nuget`**. Select the NuGet account or organization that should own the package. If package scopes are shown, allow **new packages and new versions** for **`my-tui`**; the first publication creates the package.
+
+No `NUGET_API_KEY` repository secret is needed: `NuGet/login@v1` exchanges GitHub's OIDC token for a short-lived API key immediately before pushing. The job has `id-token: write`, while repository access is read-only.
+
+After merging, the next successful release automatically starts NuGet publishing. To retry or publish an existing release, open **Actions > NuGet > Run workflow**, run from `main`, and enter its exact tag, such as `v0.1.18`. An already-published package version is skipped; nuget.org does not allow replacing its contents.
+
+For a local package build, use **macOS on Apple silicon** so the signed PTY shim is included:
+
+```sh
+dotnet pack src/MyTui/MyTui.csproj -c Release -p:Version=0.1.18 --output ./artifacts/nuget
+dotnet tool install my-tui --tool-path ./artifacts/tools --add-source ./artifacts/nuget --version 0.1.18
+./artifacts/tools/my-tui
+```
+
+A Linux-only local pack can run on Linux but lacks the macOS shim; do not publish it as the cross-platform package. The workflow checks for both supported platforms' native libraries and installs the packed tool before publishing. Its package artifact is also available from the workflow run.

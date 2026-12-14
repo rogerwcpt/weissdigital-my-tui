@@ -243,6 +243,11 @@ h1 {
   padding-bottom: 0;
 }
 
+.spread .chapter h3 {
+  margin-top: 1.5rem;
+  font-size: 1.2rem;
+}
+
 .spread ul {
   list-style: none;
   max-width: 36em;
