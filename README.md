@@ -17,15 +17,15 @@ A minimal, terminal-first session orchestrator for bring-your-own CLI agent harn
 
 ## Install
 
-### NuGet tool (macOS and Linux)
+### NuGet tool (macOS, Linux, and Windows)
 
 Install directly from [nuget.org](https://www.nuget.org/packages/my-tui), without Homebrew or a release download.
 
 #### Prerequisites
 
-- **Apple silicon macOS or Linux x64.** Windows, Intel Macs, and Linux ARM are not supported.
+- **Apple silicon macOS, Linux x64, or Windows x64.** Intel Macs, Linux ARM, and native Windows ARM64 are not shipped yet (Windows 11 ARM64 can run the `win-x64` build under x64 emulation).
 - The **[.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)** for your operating system and CPU architecture. It includes the .NET 10 runtime required to run the tool.
-- A terminal and a shell, such as `zsh` or `bash`.
+- A terminal and a shell (`zsh`/`bash` on macOS/Linux; PowerShell or `cmd.exe` inside Windows Terminal on Windows).
 - Any CLI agent tools you want to run must be installed and configured separately; my-tui does not include an agent harness or model.
 
 #### Install and launch
@@ -62,7 +62,7 @@ brew install rogerwcpt/my-tui/my-tui
 
 Homebrew asks for trust once. The formula keeps `libmytui_pty.dylib` next to the real binary and symlinks `my-tui` onto your PATH.
 
-The release archive is the other route. Download `my-tui-<version>-osx-arm64.tar.gz` from the [latest release](https://github.com/rogerwcpt/weissdigital-my-tui/releases/latest), unpack it, and leave `libmytui_pty.dylib` next to `my-tui`. A browser download is quarantined by Gatekeeper. Clear it with `xattr -d com.apple.quarantine my-tui`.
+The release archive is the other route. Download `my-tui-<version>-osx-arm64.tar.gz` (macOS), `my-tui-<version>-linux-x64.tar.gz` (Linux), or `my-tui-<version>-win-x64.zip` (Windows) from the [latest release](https://github.com/rogerwcpt/weissdigital-my-tui/releases/latest), unpack it, and put the folder on your PATH. On macOS, leave `libmytui_pty.dylib` next to `my-tui`; a browser download is quarantined by Gatekeeper and can be cleared with `xattr -d com.apple.quarantine my-tui`. On Windows, Windows Terminal is recommended.
 
 ## Run from source
 
@@ -123,8 +123,8 @@ Host terminals and agent CLIs swallow most key chords, so most commands are in t
 | Files | Rename selected file or folder | Rename the selected item in place without overwriting an existing item. |
 | Files | Open selected file | Open the selected file in its system-default application while Files is active. |
 | Files | Refresh Files | Refresh the file tree. |
-| Files | Reveal in Finder / Reveal in File Manager | Reveal the selected file or folder in Files, or open the session folder when Terminal is active. |
-| Files | Run selected script | Run the highlighted `.sh` file while Files is active; stream its output to Preview. |
+| Files | Reveal in Finder / Explorer / File Manager | Reveal the selected file or folder in Files, or open the session folder when Terminal is active. |
+| Files | Run selected script | Run the highlighted script (`.sh` on macOS/Linux; `.ps1`, `.cmd`, `.bat`, or `.sh` on Windows) while Files is active; stream its output to Preview. |
 | Files | Show script output | Reopen the current session's latest script output, even after browsing other files. |
 | Files | Stop script | Stop the current session's running script and its child processes, keeping the output. |
 | Clipboard | Copy selection or screen (Ctrl+Shift+C) | Copy selected text from the focused preview or terminal; with no selection, copy the preview contents or visible terminal screen. |
@@ -152,13 +152,13 @@ Open the command palette with F9 and choose **Duplicate session** to immediately
 
 **Run the selected text in a duplicate session** does the same, then types the selected text into the copy and presses Enter. Select the text in the terminal or in Preview first. The selection can be a single command or several lines. The original session is left as it was.
 
-While Files is active, open the command palette with F9 and choose **Open selected file** to launch the selected file in its system-default application (`open` on macOS, `xdg-open` on Linux). Select a file rather than a folder.
+While Files is active, open the command palette with F9 and choose **Open selected file** to launch the selected file in its system-default application (`open` on macOS, `xdg-open` on Linux, default shell association on Windows). Select a file rather than a folder.
 
-To run a shell script, highlight a `.sh` file in **Files**, then choose **Run selected script** from F9. Highlighting alone never executes it. Preview opens with live stdout/stderr and the final exit code; the session's terminal is left alone. The script runs from the session's working directory with its environment overrides, using its shebang interpreter (or `/bin/sh` without a shebang). Executable permission is not required. Only run scripts you trust: they have your normal user permissions.
+To run a script, highlight a `.sh` file on macOS/Linux (or a `.ps1`, `.cmd`, `.bat`, or `.sh` file on Windows) in **Files**, then choose **Run selected script** from F9. Highlighting alone never executes it. Preview opens with live stdout/stderr and the final exit code; the session's terminal is left alone. The script runs from the session's working directory with its environment overrides. On macOS/Linux, `.sh` files use their shebang interpreter (or `/bin/sh` without a shebang) and do not need executable permission. On Windows, `.ps1` runs with PowerShell (`-NoProfile -ExecutionPolicy Bypass -File`), `.cmd`/`.bat` runs with `cmd.exe /d /c`, and `.sh` uses `bash.exe` or `sh.exe` if installed. Only run scripts you trust: they have your normal user permissions.
 
 One script can run per session. **Stop script** stops it and its child processes; you can then run it again. Selecting another file returns Preview to file contents; **Show script output** returns to the latest run. Output follows the bottom unless you scroll up or select text, and is capped at 256K characters while the script continues running. Output is plain text, and stdin is closed: use Terminal for interactive scripts. Closing the session or quitting also stops its script. Script output is not saved across app launches.
 
-**Reveal in Finder** selects the Files tab's selected item in macOS Finder. On Linux, **Reveal in File Manager** uses `xdg-open` to open a selected directory or a file's containing directory; selecting the file itself is not portable. With Terminal active, Reveal opens the session's folder instead.
+**Reveal in Finder** selects the Files tab's selected item in macOS Finder. On Windows, **Reveal in Explorer** opens File Explorer with the selected file highlighted (`/select,`) or opens the selected folder. On Linux, **Reveal in File Manager** uses `xdg-open` to open a selected directory or a file's containing directory; selecting the file itself is not portable. With Terminal active, Reveal opens the session's folder instead.
 
 ## Configuration
 
@@ -182,13 +182,14 @@ Settings live in `~/.config/my-tui/config.json`. Every key is optional.
 
 ## Publish
 
-A push to `main` publishes the next patch release. The assets are `my-tui-<version>-osx-arm64.tar.gz` and `my-tui-<version>-linux-x64.tar.gz`, plus `SHA256SUMS`. The Mac archive includes `libmytui_pty.dylib`, which has to stay next to `my-tui`.
+A push to `main` publishes the next patch release. The assets are `my-tui-<version>-osx-arm64.tar.gz`, `my-tui-<version>-linux-x64.tar.gz`, and `my-tui-<version>-win-x64.zip`, plus `SHA256SUMS`. The Mac archive includes `libmytui_pty.dylib`, which has to stay next to `my-tui`.
 
-A local folder build is the same pair of runtime identifiers:
+A local folder build uses the same runtime identifiers:
 
 ```
 dotnet publish src/MyTui -c Release -r osx-arm64 --self-contained
 dotnet publish src/MyTui -c Release -r linux-x64 --self-contained
+dotnet publish src/MyTui -c Release -r win-x64 --self-contained
 ```
 
 On macOS the publish step ad-hoc signs `my-tui` and the dylib. If Gatekeeper blocks a copied binary, `xattr -d com.apple.quarantine my-tui`. The Linux build is `linux-x64`, which is the RID the VT library ships. It does not need libicu.

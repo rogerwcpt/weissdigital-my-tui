@@ -163,7 +163,7 @@ internal static class WorkspaceFiles
     }
 
     private static string Trim(string path) =>
-        path.Length > 1 ? path.TrimEnd(Path.DirectorySeparatorChar) : path;
+        Path.TrimEndingDirectorySeparator(path);
 
     private static StringComparison Comparison =>
         OperatingSystem.IsMacOS() || OperatingSystem.IsWindows()
@@ -209,7 +209,8 @@ internal static class WorkspaceFiles
         }
 
         // Check each ancestor as well: resolving just the leaf misses links in its parent path.
-        for (string? current = source; current is not null && current != fullRoot;
+        for (string? current = source;
+             current is not null && !string.Equals(current, fullRoot, Comparison);
              current = Path.GetDirectoryName(current))
         {
             if (!Workspace.IsInside(fullRoot, current))

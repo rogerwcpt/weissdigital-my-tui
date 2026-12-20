@@ -12,7 +12,7 @@
     <ToolCommandName>my-tui</ToolCommandName>
     <PackageId>my-tui</PackageId>
     <Authors>Roger Weiss</Authors>
-    <Description>A terminal-first session orchestrator for bring-your-own CLI agent harnesses. Supports Apple silicon macOS and Linux x64.</Description>
+    <Description>A terminal-first session orchestrator for bring-your-own CLI agent harnesses. Supports Apple silicon macOS, Linux x64, and Windows x64.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageProjectUrl>https://github.com/rogerwcpt/weissdigital-my-tui</PackageProjectUrl>

@@ -1646,9 +1646,9 @@ internal sealed class SessionScreen : IDisposable
         }
 
         if (_tree.SelectedObject is not { Directory: false } selected
-            || !selected.Path.EndsWith(".sh", StringComparison.OrdinalIgnoreCase))
+            || !ScriptRun.IsRunnable(selected.Path))
         {
-            Note("Select a .sh file to run");
+            Note($"Select {ScriptRun.RunnableHint} to run");
             return;
         }
 
@@ -1673,7 +1673,7 @@ internal sealed class SessionScreen : IDisposable
 
         if (session.Script is null)
         {
-            Note("No script output yet. Select a .sh file and choose Run selected script.");
+            Note($"No script output yet. Select {ScriptRun.RunnableHint} and choose Run selected script.");
             return;
         }
 
@@ -2531,7 +2531,7 @@ internal sealed class SessionScreen : IDisposable
         }
 
         return SessionRow(label, _list.Viewport.Width, active,
-            session.IsBusy ? Spinner.BusyGlyph : null);
+            session.IsBusy ? Spinner.Glyph(Environment.TickCount64) : null);
     }
 
     private void SyncLabel(int index)

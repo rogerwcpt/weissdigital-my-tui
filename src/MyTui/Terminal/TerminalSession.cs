@@ -44,7 +44,7 @@ internal sealed class TerminalSession : IDisposable
 
     internal int? ExitCode => _pty?.ExitCode;
 
-    internal bool IsRunning => _pty is not null && PtySession.IsRunning(_pty.Pid);
+    internal bool IsRunning => _pty is not null && _pty.IsRunningInstance;
 
     /// <summary>The shell has a foreground command or a child process.</summary>
     internal bool IsBusy => _pty?.IsBusy == true;
@@ -201,7 +201,9 @@ internal sealed class TerminalSession : IDisposable
             return;
         }
 
-        Write(Encoding.UTF8.GetBytes(command));
+        // ConPTY shells (cmd.exe, PowerShell/PSReadLine) execute on CR rather than bare LF.
+        string payload = OperatingSystem.IsWindows() ? command.Replace('\n', '\r') : command;
+        Write(Encoding.UTF8.GetBytes(payload));
     }
 
     internal void Paste(string text)

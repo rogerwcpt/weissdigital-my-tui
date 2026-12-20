@@ -104,15 +104,8 @@ internal static class Workspace
         }
     }
 
-    private static string Trim(string path)
-    {
-        if (path.Length > 1)
-        {
-            return path.TrimEnd(Path.DirectorySeparatorChar);
-        }
-
-        return path;
-    }
+    private static string Trim(string path) =>
+        Path.TrimEndingDirectorySeparator(path);
 
     private static StringComparison Comparison =>
         OperatingSystem.IsMacOS() || OperatingSystem.IsWindows()

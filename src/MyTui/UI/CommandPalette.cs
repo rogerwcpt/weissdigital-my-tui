@@ -51,7 +51,7 @@ internal static class CommandPalette
         new("Files", "Move selected file or folder", AppKeys.MoveText, "move-file"),
         new("Files", "Rename selected file or folder", "", "rename-file"),
         new("Files", "Delete selected file or folder", AppKeys.DeleteText, "delete-file"),
-        new("Files", OperatingSystem.IsMacOS() ? "Reveal in Finder" : "Reveal in File Manager", "", "reveal"),
+        new("Files", OperatingSystem.IsMacOS() ? "Reveal in Finder" : OperatingSystem.IsWindows() ? "Reveal in Explorer" : "Reveal in File Manager", "", "reveal"),
         new("Files", "Refresh Files", "", "refresh"),
         new("Files", "Run selected script", "", "run-script"),
         new("Files", "Show script output", "", "script-output"),

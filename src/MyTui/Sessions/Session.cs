@@ -85,7 +85,34 @@ internal sealed class Session
 
     private static bool IsInteractiveShell(string command, IReadOnlyList<string> args)
     {
-        if (!IsShellName(Path.GetFileName(command)))
+        string normalized = NormalizeShellName(command);
+        if (normalized is "cmd")
+        {
+            foreach (string arg in args)
+            {
+                if (string.Equals(arg, "/c", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        if (normalized is "pwsh" or "powershell")
+        {
+            foreach (string arg in args)
+            {
+                if (IsPowerShellNonInteractiveArg(arg))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        if (!IsPosixShellName(normalized))
         {
             return false;
         }
@@ -106,7 +133,30 @@ internal sealed class Session
         return true;
     }
 
-    private static bool IsShellName(string name) => name is "sh" or "bash" or "zsh" or "fish" or "dash" or "ksh" or "mksh" or "csh" or "tcsh";
+    private static string NormalizeShellName(string command)
+    {
+        int slash = command.LastIndexOfAny(['/', '\\']);
+        string name = slash >= 0 ? command[(slash + 1)..] : command;
+        if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            name = name[..^4];
+        }
+
+        return name.ToLowerInvariant();
+    }
+
+    private static bool IsPosixShellName(string name) =>
+        name is "sh" or "bash" or "zsh" or "fish" or "dash" or "ksh" or "mksh" or "csh" or "tcsh" or "nu";
+
+    private static bool IsPowerShellNonInteractiveArg(string arg) =>
+        arg.Equals("-c", StringComparison.OrdinalIgnoreCase)
+        || arg.Equals("-command", StringComparison.OrdinalIgnoreCase)
+        || arg.Equals("-f", StringComparison.OrdinalIgnoreCase)
+        || arg.Equals("-file", StringComparison.OrdinalIgnoreCase)
+        || arg.Equals("-e", StringComparison.OrdinalIgnoreCase)
+        || arg.Equals("-ec", StringComparison.OrdinalIgnoreCase)
+        || arg.Equals("-encodedcommand", StringComparison.OrdinalIgnoreCase)
+        || arg.Equals("-noninteractive", StringComparison.OrdinalIgnoreCase);
 
     internal string StatusLine
     {
@@ -161,11 +211,14 @@ internal sealed class Session
         }
 
         string name = string.IsNullOrWhiteSpace(dto.Name) ? Path.GetFileName(dto.Command) : dto.Name.Trim();
+        string fallbackCwd = OperatingSystem.IsWindows()
+            ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+            : "/";
         session = new Session
         {
             Id = id,
             Name = name,
-            Cwd = string.IsNullOrWhiteSpace(dto.Cwd) ? "/" : dto.Cwd,
+            Cwd = string.IsNullOrWhiteSpace(dto.Cwd) ? fallbackCwd : dto.Cwd,
             Command = dto.Command.Trim(),
             Created = dto.Created,
             Tab = SessionTabNames.Parse(dto.LastFocusedTab),

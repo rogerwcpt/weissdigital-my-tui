@@ -35,14 +35,53 @@ internal static class LinkOpen
         return TryLaunch(Path.GetFullPath(path), select);
     }
 
-    internal static ProcessStartInfo? StartInfo(string target, bool reveal = false)
+    internal static ProcessStartInfo? StartInfo(string target, bool reveal = false) =>
+        StartInfo(
+            target,
+            reveal,
+            OperatingSystem.IsWindows(),
+            OperatingSystem.IsMacOS(),
+            OperatingSystem.IsLinux(),
+            Directory.Exists);
+
+    internal static ProcessStartInfo? StartInfo(
+        string target,
+        bool reveal,
+        bool isWindows,
+        bool isMacOS,
+        bool isLinux,
+        Func<string, bool> directoryExists)
     {
-        if (OperatingSystem.IsWindows())
+        if (isWindows)
         {
+            if (reveal)
+            {
+                if (directoryExists(target))
+                {
+                    var folderInfo = new ProcessStartInfo
+                    {
+                        FileName = "explorer.exe",
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                    };
+                    folderInfo.ArgumentList.Add(target);
+                    return folderInfo;
+                }
+
+                // explorer.exe parses /select,"<path>" as a raw command-line token.
+                return new ProcessStartInfo
+                {
+                    FileName = "explorer.exe",
+                    Arguments = $"/select,\"{target.Replace("\"", "\\\"")}\"",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                };
+            }
+
             return new ProcessStartInfo(target) { UseShellExecute = true };
         }
 
-        string? program = OperatingSystem.IsMacOS() ? "open" : OperatingSystem.IsLinux() ? "xdg-open" : null;
+        string? program = isMacOS ? "open" : isLinux ? "xdg-open" : null;
         if (program is null)
         {
             return null;
@@ -54,11 +93,11 @@ internal static class LinkOpen
             UseShellExecute = false,
             CreateNoWindow = true,
         };
-        if (reveal && OperatingSystem.IsMacOS())
+        if (reveal && isMacOS)
         {
             info.ArgumentList.Add("-R");
         }
-        else if (reveal && OperatingSystem.IsLinux() && !Directory.Exists(target))
+        else if (reveal && isLinux && !directoryExists(target))
         {
             // xdg-open has no portable "select item" option.
             target = Path.GetDirectoryName(target)!;

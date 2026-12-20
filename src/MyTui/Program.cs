@@ -1,7 +1,21 @@
-﻿using MyTui.UI;
+﻿using System.Text;
+using MyTui.UI;
 using Terminal.Gui.App;
 using Terminal.Gui.Input;
 using Terminal.Gui.Views;
+
+if (OperatingSystem.IsWindows())
+{
+    try
+    {
+        Console.InputEncoding = Encoding.UTF8;
+        Console.OutputEncoding = Encoding.UTF8;
+    }
+    catch (IOException)
+    {
+        // Ignore when stdin/stdout are redirected without a console handle.
+    }
+}
 
 // Terminal.Gui needs a quit key, and its default is Esc. SessionScreen swallows this one so
 // quitting goes through F10 or the F9 palette, with confirmation for running sessions.

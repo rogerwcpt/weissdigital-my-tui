@@ -64,18 +64,41 @@ internal sealed class ScriptRun : IDisposable
         }
     }
 
+    internal static bool IsRunnable(string path) => IsRunnable(path, OperatingSystem.IsWindows());
+
+    internal static bool IsRunnable(string path, bool isWindows)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        if (path.EndsWith(".sh", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return isWindows
+            && (path.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith(".bat", StringComparison.OrdinalIgnoreCase));
+    }
+
+    internal static string RunnableHint =>
+        OperatingSystem.IsWindows() ? "a .ps1, .cmd, .bat, or .sh file" : "a .sh file";
+
     internal static ScriptRun Start(string root, string path, IReadOnlyDictionary<string, string>? environment = null)
     {
-        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsLinux())
+        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsLinux() && !OperatingSystem.IsWindows())
         {
-            throw new PlatformNotSupportedException("Running shell scripts requires macOS or Linux.");
+            throw new PlatformNotSupportedException("Running scripts requires macOS, Linux, or Windows.");
         }
 
         path = System.IO.Path.GetFullPath(path);
         root = System.IO.Path.GetFullPath(root);
-        if (!path.EndsWith(".sh", StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
+        if (!IsRunnable(path) || !File.Exists(path))
         {
-            throw new IOException("Select an existing .sh file to run.");
+            throw new IOException($"Select an existing {RunnableHint} to run.");
         }
 
         if (!Workspace.IsInside(root, path))
@@ -83,25 +106,13 @@ internal sealed class ScriptRun : IDisposable
             throw new IOException("The script is outside the session directory.");
         }
 
-        // Invoke the shebang interpreter explicitly so scripts need not have executable permission.
-        // Without a shebang, .sh files use the portable system shell, not the user's login shell.
-        string? firstLine;
-        using (var reader = File.OpenText(path))
-        {
-            firstLine = reader.ReadLine();
-        }
-
-        IReadOnlyList<string> interpreter = firstLine?.StartsWith("#!", StringComparison.Ordinal) == true
-            ? CommandLine.Split(firstLine[2..])
-            : ["/bin/sh"];
-        if (interpreter.Count == 0)
-        {
-            throw new IOException("The script has an empty shebang.");
-        }
+        (string fileName, IReadOnlyList<string> args) = OperatingSystem.IsWindows()
+            ? ResolveWindowsInvocation(path)
+            : ResolveUnixInvocation(path);
 
         var info = new ProcessStartInfo
         {
-            FileName = interpreter[0],
+            FileName = fileName,
             WorkingDirectory = root,
             UseShellExecute = false,
             RedirectStandardOutput = true,
@@ -109,12 +120,11 @@ internal sealed class ScriptRun : IDisposable
             RedirectStandardInput = true,
             CreateNoWindow = true,
         };
-        foreach (string argument in interpreter.Skip(1))
+        foreach (string argument in args)
         {
             info.ArgumentList.Add(argument);
         }
 
-        info.ArgumentList.Add(path);
         if (environment is not null)
         {
             foreach ((string key, string value) in environment)
@@ -138,6 +148,96 @@ internal sealed class ScriptRun : IDisposable
         var run = new ScriptRun(process, path, root);
         run.Completion = run.ReadOutputAsync();
         return run;
+    }
+
+    private static (string FileName, IReadOnlyList<string> Args) ResolveUnixInvocation(string path)
+    {
+        // Invoke the shebang interpreter explicitly so scripts need not have executable permission.
+        // Without a shebang, .sh files use the portable system shell, not the user's login shell.
+        string? firstLine;
+        using (var reader = File.OpenText(path))
+        {
+            firstLine = reader.ReadLine();
+        }
+
+        IReadOnlyList<string> interpreter = firstLine?.StartsWith("#!", StringComparison.Ordinal) == true
+            ? CommandLine.Split(firstLine[2..])
+            : ["/bin/sh"];
+        if (interpreter.Count == 0)
+        {
+            throw new IOException("The script has an empty shebang.");
+        }
+
+        return (interpreter[0], [.. interpreter.Skip(1), path]);
+    }
+
+    private static (string FileName, IReadOnlyList<string> Args) ResolveWindowsInvocation(string path)
+    {
+        if (path.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase))
+        {
+            string shell = ResolvePowerShell();
+            return (shell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path]);
+        }
+
+        if (path.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".bat", StringComparison.OrdinalIgnoreCase))
+        {
+            string comspec = Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe";
+            return (comspec, ["/d", "/c", path]);
+        }
+
+        string posixShell = ResolveWindowsPosixShell();
+        return (posixShell, [path]);
+    }
+
+    private static string ResolvePowerShell()
+    {
+        if (CommandLine.Resolve("pwsh.exe") is { } pwsh)
+        {
+            return pwsh;
+        }
+
+        if (CommandLine.Resolve("powershell.exe") is { } powershell)
+        {
+            return powershell;
+        }
+
+        string? systemRoot = Environment.GetEnvironmentVariable("SystemRoot");
+        if (!string.IsNullOrWhiteSpace(systemRoot))
+        {
+            string fallback = System.IO.Path.Combine(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+            if (File.Exists(fallback))
+            {
+                return fallback;
+            }
+        }
+
+        throw new IOException("PowerShell (pwsh.exe or powershell.exe) was not found.");
+    }
+
+    private static string ResolveWindowsPosixShell()
+    {
+        if (CommandLine.Resolve("bash.exe") is { } bash)
+        {
+            return bash;
+        }
+
+        if (CommandLine.Resolve("sh.exe") is { } sh)
+        {
+            return sh;
+        }
+
+        string? programFiles = Environment.GetEnvironmentVariable("ProgramFiles");
+        if (!string.IsNullOrWhiteSpace(programFiles))
+        {
+            string gitBash = System.IO.Path.Combine(programFiles, "Git", "bin", "bash.exe");
+            if (File.Exists(gitBash))
+            {
+                return gitBash;
+            }
+        }
+
+        throw new IOException("No POSIX shell (bash.exe or sh.exe) was found on PATH to run .sh scripts.");
     }
 
     internal void Stop()

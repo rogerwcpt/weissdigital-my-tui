@@ -8,14 +8,14 @@
 # GitHub Actions supplies GITHUB_TOKEN. gh uses that. There is no personal
 # access token in this script.
 #
-# Ghostty.Vt ships native code for osx-arm64 and linux-x64 only. The macOS
+# Ghostty.Vt ships native code for osx-arm64, linux-x64, and win-x64. The macOS
 # archive also carries libmytui_pty.dylib, which has to stay next to my-tui.
 #
 # The macOS runner's /bin/bash is 3.2. Keep this script compatible with it.
 
 set -euo pipefail
 
-RIDS=(osx-arm64 linux-x64)
+RIDS=(osx-arm64 linux-x64 win-x64)
 asset_total=$(( ${#RIDS[@]} + 1 ))
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -31,14 +31,20 @@ die() {
 }
 
 binary_name() {
-  printf '%s\n' "my-tui"
+  case "${1:-}" in
+    win-*) printf '%s\n' "my-tui.exe" ;;
+    *) printf '%s\n' "my-tui" ;;
+  esac
 }
 
 archive_name() {
   local version=$1
   local rid=$2
   local ver=${version#v}
-  printf 'my-tui-%s-%s.tar.gz\n' "$ver" "$rid"
+  case "$rid" in
+    win-*) printf 'my-tui-%s-%s.zip\n' "$ver" "$rid" ;;
+    *) printf 'my-tui-%s-%s.tar.gz\n' "$ver" "$rid" ;;
+  esac
 }
 
 # Empty input starts the history at v0.1.0.
@@ -91,10 +97,11 @@ Self-contained build of ${version}, from \`${short}\`. The archive includes the 
 | --- | --- |
 | \`my-tui-${ver}-osx-arm64.tar.gz\` | Apple silicon |
 | \`my-tui-${ver}-linux-x64.tar.gz\` | Linux, 64-bit |
+| \`my-tui-${ver}-win-x64.zip\` | Windows, 64-bit |
 
-Each archive contains the program and the MIT license. The Apple silicon archive also contains \`libmytui_pty.dylib\`. Unpack the archive and put that folder on your PATH. On macOS the dylib has to stay next to \`my-tui\`.
+Each archive contains the program and the MIT license. The Apple silicon archive also contains \`libmytui_pty.dylib\`. Unpack the archive and put that folder on your PATH. On macOS the dylib has to stay next to \`my-tui\`. On Windows, Windows Terminal is recommended.
 
-Check the download against SHA256SUMS: \`shasum -a 256 -c SHA256SUMS\`, or \`sha256sum -c SHA256SUMS\`.
+Check the download against SHA256SUMS: \`shasum -a 256 -c SHA256SUMS\`, \`sha256sum -c SHA256SUMS\`, or \`Get-FileHash\` in PowerShell.
 
 A browser download on macOS is quarantined by Gatekeeper. The binary is ad-hoc signed. Clear the quarantine with \`xattr -d com.apple.quarantine my-tui\`.
 EOF
@@ -134,10 +141,28 @@ package_release() {
       cp "$publish_dir/$rid/libmytui_pty.dylib" "$stage/libmytui_pty.dylib" || return 1
       members="$binary libmytui_pty.dylib LICENSE"
     fi
-    chmod +x "$stage/$binary" || return 1
-    # COPYFILE_DISABLE keeps AppleDouble files out of archives built on macOS.
-    # shellcheck disable=SC2086
-    COPYFILE_DISABLE=1 tar -C "$stage" -czf "$dist/$name" $members || return 1
+    case "$rid" in
+      win-*)
+        python3 - "$stage" "$dist/$name" "$binary" <<'PY' || return 1
+import pathlib
+import sys
+import zipfile
+
+stage = pathlib.Path(sys.argv[1])
+archive = pathlib.Path(sys.argv[2])
+binary = sys.argv[3]
+with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    zf.write(stage / binary, arcname=binary)
+    zf.write(stage / "LICENSE", arcname="LICENSE")
+PY
+        ;;
+      *)
+        chmod +x "$stage/$binary" || return 1
+        # COPYFILE_DISABLE keeps AppleDouble files out of archives built on macOS.
+        # shellcheck disable=SC2086
+        COPYFILE_DISABLE=1 tar -C "$stage" -czf "$dist/$name" $members || return 1
+        ;;
+    esac
     rm -rf "$stage"
   done
   write_checksums "$dist" || return 1
@@ -325,7 +350,11 @@ self_check() {
   text=$(install_notes "v0.1.0" "abc1234")
   case "$text" in
     *'my-tui-0.1.0-osx-arm64.tar.gz'*) ;;
-    *) die "Install notes are missing the archive name." ;;
+    *) die "Install notes are missing the macOS archive name." ;;
+  esac
+  case "$text" in
+    *'my-tui-0.1.0-win-x64.zip'*) ;;
+    *) die "Install notes are missing the Windows archive name." ;;
   esac
   case "$text" in
     *'libmytui_pty.dylib'*) ;;
@@ -365,11 +394,12 @@ import hashlib
 import pathlib
 import sys
 import tarfile
+import zipfile
 
 dist = pathlib.Path(sys.argv[1])
 archives = sorted(p for p in dist.iterdir() if p.name != "SHA256SUMS")
-if len(archives) != 2:
-    raise SystemExit(f"expected 2 archives, found {archives}")
+if len(archives) != 3:
+    raise SystemExit(f"expected 3 archives, found {archives}")
 sums = {}
 for line in (dist / "SHA256SUMS").read_text().splitlines():
     digest, name = line.split("  ", 1)
@@ -394,6 +424,11 @@ with tarfile.open(dist / "my-tui-9.9.9-osx-arm64.tar.gz") as tar:
 with tarfile.open(dist / "my-tui-9.9.9-linux-x64.tar.gz") as tar:
     if set(tar.getnames()) != {"my-tui", "LICENSE"}:
         raise SystemExit(f"unexpected linux tar members {tar.getnames()}")
+with zipfile.ZipFile(dist / "my-tui-9.9.9-win-x64.zip") as zf:
+    if set(zf.namelist()) != {"my-tui.exe", "LICENSE"}:
+        raise SystemExit(f"unexpected windows zip members {zf.namelist()}")
+    if zf.read("my-tui.exe") != b"binary-win-x64":
+        raise SystemExit("unexpected my-tui.exe payload")
 print("package self-check ok")
 PY
   rm -rf "$tmp" "$fake" "$dist"

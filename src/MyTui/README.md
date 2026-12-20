@@ -4,7 +4,7 @@ A terminal-first session manager for your shells and CLI agent tools. Keep multi
 
 ## Install and run
 
-Requires the **.NET 10 SDK** and **Apple silicon macOS or Linux x64**. Windows, Intel Macs, and Linux ARM are not supported.
+Requires the **.NET 10 SDK** and **Apple silicon macOS, Linux x64, or Windows x64**. Intel Macs, Linux ARM, and native Windows ARM64 are not shipped yet (Windows 11 ARM64 can run the `win-x64` build under emulation).
 
 ```sh
 dotnet tool install --global my-tui
