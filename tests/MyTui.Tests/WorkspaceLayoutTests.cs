@@ -92,12 +92,12 @@ public class ActiveRowTests
     [InlineData("a much longer session name", true)]
     [InlineData("short", false)]
     [InlineData("a much longer session name", false)]
-    public void BusyPulseStaysBeforeTheCloseColumn(string label, bool active)
+    public void BusyIndicatorStaysBeforeTheCloseColumn(string label, bool active)
     {
-        string row = SessionScreen.SessionRow(label, 20, active, '█');
+        string row = SessionScreen.SessionRow(label, 20, active, Spinner.BusyGlyph);
 
         Assert.Equal(20, row.EnumerateRunes().Count());
-        Assert.Equal('█', row[^3]);
+        Assert.Equal(Spinner.BusyGlyph, row[^3]);
         Assert.Equal(' ', row[^2]);
         Assert.Equal(active ? '×' : ' ', row[^1]);
     }
@@ -108,7 +108,7 @@ public class ActiveRowTests
     [InlineData(3)]
     public void NarrowBusyRowsDoNotThrow(int width)
     {
-        string row = SessionScreen.SessionRow("shell", width, active: true, pulse: '█');
+        string row = SessionScreen.SessionRow("shell", width, active: true, busy: Spinner.BusyGlyph);
 
         if (width >= 2)
         {

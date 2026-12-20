@@ -70,16 +70,16 @@ internal sealed class SessionScreen : IDisposable
     /// <summary>Selected session row, with a close mark in the last column.</summary>
     internal static string ActiveRow(string label, int width) => SessionRow(label, width, active: true);
 
-    /// <summary>Keep the busy pulse aligned just before the reserved close column.</summary>
-    internal static string SessionRow(string label, int width, bool active, char? pulse = null)
+    /// <summary>Keep the busy indicator aligned just before the reserved close column.</summary>
+    internal static string SessionRow(string label, int width, bool active, char? busy = null)
     {
-        if (width < 2 || (!active && pulse is null))
+        if (width < 2 || (!active && busy is null))
         {
             return label;
         }
 
         string suffix = active ? "\u00d7" : " ";
-        if (pulse is { } glyph && width >= 3)
+        if (busy is { } glyph && width >= 3)
         {
             suffix = glyph + " " + suffix;
         }
@@ -2531,7 +2531,7 @@ internal sealed class SessionScreen : IDisposable
         }
 
         return SessionRow(label, _list.Viewport.Width, active,
-            session.IsBusy ? Spinner.Glyph(Environment.TickCount64) : null);
+            session.IsBusy ? Spinner.BusyGlyph : null);
     }
 
     private void SyncLabel(int index)
@@ -2549,8 +2549,8 @@ internal sealed class SessionScreen : IDisposable
     }
 
     /// <summary>
-    /// The content frame title is the session name. Animating it redraws the Files tab,
-    /// so the busy cursor pulse stays on the session row.
+    /// The content frame title is the session name. Updating it redraws the Files tab,
+    /// so the busy indicator stays on the session row.
     /// </summary>
     private void RefreshWindowTitle()
     {
