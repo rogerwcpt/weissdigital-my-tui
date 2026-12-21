@@ -176,11 +176,17 @@ internal sealed class WindowsPtyBackend : IPtyBackend
             char[] envBlock = WindowsCommandLine.BuildEnvironmentBlock(environment);
             string? cwd = string.IsNullOrWhiteSpace(workingDirectory) ? null : workingDirectory;
 
+            // Set STARTF_USESTDHANDLES with null std handles so CreateProcessW does not
+            // duplicate redirected parent stdio pipes into the child (which would bypass ConPTY).
             var startup = new WindowsPtyNative.StartupInfoEx
             {
                 StartupInfo = new WindowsPtyNative.StartupInfo
                 {
                     Cb = (uint)Marshal.SizeOf<WindowsPtyNative.StartupInfoEx>(),
+                    Flags = WindowsPtyNative.StartfUseStdHandles,
+                    StdInput = IntPtr.Zero,
+                    StdOutput = IntPtr.Zero,
+                    StdError = IntPtr.Zero,
                 },
                 AttributeList = attrList,
             };
