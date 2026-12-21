@@ -214,7 +214,7 @@ public class WindowsCompatibilityTests
     }
 
     [WindowsFact(Timeout = 15000)]
-    public void ConPtyCapturesOutputExitCodeAndWorkingDirectory()
+    public async Task ConPtyCapturesOutputExitCodeAndWorkingDirectory()
     {
         string directory = Directory.CreateTempSubdirectory("my-tui-win-pty").FullName;
         string comspec = Environment.GetEnvironmentVariable("COMSPEC") ?? @"C:\Windows\System32\cmd.exe";
@@ -227,10 +227,10 @@ public class WindowsCompatibilityTests
                 80,
                 24,
                 workingDirectory: directory);
-            string output = Capture(session, text => text.Contains("CONPTY_OK", StringComparison.Ordinal), TimeSpan.FromSeconds(8));
+            string output = await CaptureAsync(session, text => text.Contains("CONPTY_OK", StringComparison.Ordinal), TimeSpan.FromSeconds(8));
             Assert.Contains("CONPTY_OK", output);
             Assert.Contains(Path.GetFileName(directory), output, StringComparison.OrdinalIgnoreCase);
-            Assert.True(WaitUntil(() => session.PollExited(), TimeSpan.FromSeconds(5)));
+            Assert.True(await WaitUntilAsync(() => session.PollExited(), TimeSpan.FromSeconds(5)));
             Assert.Equal(7, session.ExitCode);
         }
         finally
@@ -241,7 +241,7 @@ public class WindowsCompatibilityTests
     }
 
     [WindowsFact(Timeout = 15000)]
-    public void ConPtyRunsBatchShimsAndRendersThroughGhosttyVt()
+    public async Task ConPtyRunsBatchShimsAndRendersThroughGhosttyVt()
     {
         string directory = Directory.CreateTempSubdirectory("my-tui-win-cmd").FullName;
         string shim = Path.Combine(directory, "agent.cmd");
@@ -250,7 +250,7 @@ public class WindowsCompatibilityTests
         try
         {
             session = TerminalSession.Start(shim, [shim, "hello"], 80, 24, workingDirectory: directory);
-            Assert.True(WaitUntil(
+            Assert.True(await WaitUntilAsync(
                 () => session.Capture().PlainText.Contains("SHIM_ARG:hello", StringComparison.Ordinal),
                 TimeSpan.FromSeconds(8)));
         }
@@ -262,7 +262,7 @@ public class WindowsCompatibilityTests
     }
 
     [WindowsFact(Timeout = 15000)]
-    public void ConPtyTracksBusyChildrenInterruptsWithCtrlCAndCleansUpJobTree()
+    public async Task ConPtyTracksBusyChildrenInterruptsWithCtrlCAndCleansUpJobTree()
     {
         string comspec = Environment.GetEnvironmentVariable("COMSPEC") ?? @"C:\Windows\System32\cmd.exe";
         TerminalSession? session = null;
@@ -272,19 +272,19 @@ public class WindowsCompatibilityTests
             session = TerminalSession.Start(comspec, [comspec, "/d", "/q"], 80, 24);
             pid = session.Pid;
             session.Submit("echo PROMPT_READY");
-            Assert.True(WaitUntil(
+            Assert.True(await WaitUntilAsync(
                 () => session.Capture().PlainText.Contains("PROMPT_READY", StringComparison.Ordinal),
                 TimeSpan.FromSeconds(8)));
 
-            Assert.True(WaitUntil(() => !session.IsBusy, TimeSpan.FromSeconds(3)));
+            Assert.True(await WaitUntilAsync(() => !session.IsBusy, TimeSpan.FromSeconds(3)));
 
             // Launch a long-running child process inside the interactive shell.
             session.Submit("ping -n 30 127.0.0.1 > nul");
-            Assert.True(WaitUntil(() => session.IsBusy, TimeSpan.FromSeconds(5)));
+            Assert.True(await WaitUntilAsync(() => session.IsBusy, TimeSpan.FromSeconds(5)));
 
             // Ctrl+C (0x03) interrupts the child via ConPTY while keeping the shell alive.
             session.Write([0x03]);
-            Assert.True(WaitUntil(() => !session.IsBusy, TimeSpan.FromSeconds(5)));
+            Assert.True(await WaitUntilAsync(() => !session.IsBusy, TimeSpan.FromSeconds(5)));
             Assert.True(session.IsRunning);
 
             // Resize exercises ResizePseudoConsole cleanly.
@@ -292,7 +292,7 @@ public class WindowsCompatibilityTests
 
             session.Dispose();
             session = null;
-            Assert.True(WaitUntil(() => !PtySession.IsRunning(pid), TimeSpan.FromSeconds(5)));
+            Assert.True(await WaitUntilAsync(() => !PtySession.IsRunning(pid), TimeSpan.FromSeconds(5)));
         }
         finally
         {
@@ -334,7 +334,7 @@ public class WindowsCompatibilityTests
         }
     }
 
-    private static string Capture(PtySession session, Func<string, bool> ready, TimeSpan timeout)
+    private static async Task<string> CaptureAsync(PtySession session, Func<string, bool> ready, TimeSpan timeout)
     {
         var output = new StringBuilder();
         var gate = new object();
@@ -348,7 +348,7 @@ public class WindowsCompatibilityTests
         };
         session.StartReading();
 
-        WaitUntil(() =>
+        await WaitUntilAsync(() =>
         {
             lock (gate)
             {
@@ -362,7 +362,7 @@ public class WindowsCompatibilityTests
         }
     }
 
-    private static bool WaitUntil(Func<bool> predicate, TimeSpan timeout)
+    private static async Task<bool> WaitUntilAsync(Func<bool> predicate, TimeSpan timeout)
     {
         long deadline = Environment.TickCount64 + (long)timeout.TotalMilliseconds;
         while (Environment.TickCount64 < deadline)
@@ -372,7 +372,7 @@ public class WindowsCompatibilityTests
                 return true;
             }
 
-            Thread.Sleep(25);
+            await Task.Delay(25);
         }
 
         return predicate();

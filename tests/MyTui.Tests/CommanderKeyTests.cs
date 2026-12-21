@@ -401,7 +401,11 @@ public class CommanderKeyTests
             File.WriteAllText(FilePath, "preview text");
             Directory.CreateDirectory(Path.GetDirectoryName(NestedFilePath)!);
             File.WriteAllText(NestedFilePath, "preview text");
-            SessionManager.Load(StatePath).Create("test session", _directory, "/bin/sh", []);
+            string shell = OperatingSystem.IsWindows()
+                ? Environment.GetEnvironmentVariable("COMSPEC") ?? @"C:\Windows\System32\cmd.exe"
+                : "/bin/sh";
+            string[] shellArgs = OperatingSystem.IsWindows() ? ["/d"] : [];
+            SessionManager.Load(StatePath).Create("test session", _directory, shell, shellArgs);
             App = Application.Create();
             App.Init(DriverRegistry.Names.ANSI);
             App.Driver!.SetScreenSize(100, 30);
