@@ -9,6 +9,9 @@ namespace MyTui.Sessions;
 /// </summary>
 internal sealed class Session
 {
+    private string? _runningCommand;
+    private IReadOnlyList<string>? _runningArgs;
+
     private Session()
     {
     }
@@ -20,6 +23,8 @@ internal sealed class Session
     internal string Cwd { get; set; } = "";
 
     internal string Command { get; set; } = "";
+
+    internal string? ResumeCommand { get; set; }
 
     internal List<string> Args { get; } = [];
 
@@ -39,13 +44,17 @@ internal sealed class Session
 
     internal string? StartError { get; set; }
 
+    internal bool HasAttention { get; set; }
+
+    internal bool HasResumePrompt => Terminal is null && !string.IsNullOrWhiteSpace(ResumeCommand);
+
     internal bool IsRunning => Terminal is { } process && !process.HasExited && process.IsRunning;
 
     /// <summary>
     /// A shell is busy while a command is in the foreground or it still has a child process.
     /// Any other command is busy for as long as it is running.
     /// </summary>
-    internal bool IsBusy => IsBusySession(Command, Args, IsRunning, Terminal?.IsBusy == true);
+    internal bool IsBusy => IsBusySession(_runningCommand ?? Command, _runningArgs ?? Args, IsRunning, Terminal?.IsBusy == true);
 
     internal string WindowTitle => Name;
 
@@ -187,7 +196,8 @@ internal sealed class Session
         string cwd,
         string command,
         IReadOnlyList<string> args,
-        IReadOnlyDictionary<string, string>? env)
+        IReadOnlyDictionary<string, string>? env,
+        string? resumeCommand = null)
     {
         var session = new Session
         {
@@ -195,6 +205,7 @@ internal sealed class Session
             Name = name.Trim(),
             Cwd = cwd,
             Command = command.Trim(),
+            ResumeCommand = NormalizeResumeCommand(resumeCommand),
             Created = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()),
         };
         session.Args.AddRange(args);
@@ -220,6 +231,7 @@ internal sealed class Session
             Name = name,
             Cwd = string.IsNullOrWhiteSpace(dto.Cwd) ? fallbackCwd : dto.Cwd,
             Command = dto.Command.Trim(),
+            ResumeCommand = NormalizeResumeCommand(dto.ResumeCommand),
             Created = dto.Created,
             Tab = SessionTabNames.Parse(dto.LastFocusedTab),
         };
@@ -232,7 +244,9 @@ internal sealed class Session
         return true;
     }
 
-    internal void Start(int columns, int rows)
+    internal void Start(int columns, int rows) => Start(columns, rows, resume: false);
+
+    internal void Start(int columns, int rows, bool resume)
     {
         if (IsRunning)
         {
@@ -241,18 +255,39 @@ internal sealed class Session
 
         Terminal?.Dispose();
         Terminal = null;
+        _runningCommand = null;
+        _runningArgs = null;
         if (!Directory.Exists(Cwd))
         {
             throw new IOException($"cwd is not a directory: {Cwd}");
         }
 
-        string? file = CommandLine.Resolve(Command);
-        if (file is null)
+        string command;
+        IReadOnlyList<string> args;
+        if (resume && !string.IsNullOrWhiteSpace(ResumeCommand))
         {
-            throw new IOException($"Cannot find command: {Command}");
+            IReadOnlyList<string> tokens = CommandLine.SplitCommandLine(ResumeCommand);
+            if (tokens.Count == 0)
+            {
+                throw new IOException($"Cannot find command: {ResumeCommand}");
+            }
+
+            command = tokens[0];
+            args = tokens.Count > 1 ? tokens.Skip(1).ToArray() : [];
+        }
+        else
+        {
+            command = Command;
+            args = Args;
         }
 
-        List<string> argv = [file, .. Args];
+        string? file = CommandLine.Resolve(command);
+        if (file is null)
+        {
+            throw new IOException($"Cannot find command: {command}");
+        }
+
+        List<string> argv = [file, .. args];
         Terminal = TerminalSession.Start(
             file,
             argv,
@@ -261,7 +296,10 @@ internal sealed class Session
             Name,
             Env,
             Cwd);
+        _runningCommand = command;
+        _runningArgs = args;
         StartError = null;
+        HasAttention = false;
     }
 
     internal void RunScript(string path)
@@ -283,6 +321,9 @@ internal sealed class Session
     {
         TerminalSession? process = Terminal;
         Terminal = null;
+        _runningCommand = null;
+        _runningArgs = null;
+        HasAttention = false;
         if (force)
         {
             process?.Kill();
@@ -297,11 +338,15 @@ internal sealed class Session
         Name = Name,
         Cwd = Cwd,
         Command = Command,
+        ResumeCommand = NormalizeResumeCommand(ResumeCommand),
         Args = [.. Args],
         Env = new Dictionary<string, string>(Env),
         Created = Created,
         LastFocusedTab = SessionTabNames.Format(Tab),
     };
+
+    private static string? NormalizeResumeCommand(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static void CopyEnv(IReadOnlyDictionary<string, string>? source, Dictionary<string, string> target)
     {

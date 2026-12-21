@@ -91,6 +91,7 @@ Host terminals and agent CLIs swallow most key chords, so most commands are in t
 | F12 | Restore layout | Restore layout | Restore layout |
 | Ctrl+Option+1 … 9 | Focus sessions 1–9 | Focus sessions 1–9 | Focus sessions 1–9 |
 | Ctrl+Option+0 | Focus session 10 | Focus session 10 | Focus session 10 |
+| Ctrl+Option+N | Jump to next waiting session | Jump to next waiting session | Jump to next waiting session |
 
 | Group | Command | What it does |
 | --- | --- | --- |
@@ -101,6 +102,7 @@ Host terminals and agent CLIs swallow most key chords, so most commands are in t
 | Session | Edit the session | Edit the selected session's settings. |
 | Session | Force stop terminal | Forcefully terminate the selected terminal after confirmation, keeping the session so it can be restarted. |
 | Session | New session | Create a session. The command defaults to `$SHELL` and can be edited before starting. |
+| Session | Next waiting session (Ctrl+Option+N) | Cycle focus to the next session flagged as needing attention, wrapping around to the top. Silent no-op when none are waiting. |
 | Session | Open folder | Choose a folder and start a new shell session there. |
 | Session | Refresh Terminal Output | Redraw the terminal my-tui already has. A program waiting at a prompt has sent nothing new, and this still paints that screen. The program's input is left alone. |
 | Session | Rename the session | Change the selected session's name. |
@@ -146,7 +148,7 @@ Ctrl+C is passed to the running program to interrupt it. Child terminals start w
 
 Escape cancels the **Open Folder** dialog without creating a session.
 
-A session you are not viewing shows ● after new output and ! after a bell. Sessions are restored from `~/.config/my-tui/state.json` but are not started automatically; select one and press Enter. Templates are stored in `~/.config/my-tui/templates.json`.
+A session you are not viewing shows ● after new output and ! when it signals attention (`BEL`, `OSC 777;notify`, or `OSC 9`, ignoring ConEmu `9;4` progress and `9;9` CWD sequences). Unfocused attention signals also forward a rate-limited bell to the host terminal so native Dock bounce or taskbar flash works without OS dependencies. Press **Ctrl+Option+N** (or choose **Next waiting session** from F9) to cycle through flagged sessions and clear each one on focus. Sessions are restored from `~/.config/my-tui/state.json` but are not started automatically; select one and press Enter. A session entry in `state.json` may define an optional `"resumeCommand"` string: focusing that dormant session shows `[Enter] Resume: <resumeCommand>  [n] Fresh shell`, letting you press Enter to run `resumeCommand` or `n`/`Esc` to start its regular command instead. Templates are stored in `~/.config/my-tui/templates.json`.
 
 Open the command palette with F9 and choose **Duplicate session** to immediately start a fresh terminal using the selected session’s folder, command, arguments, and environment. The copy is named `<original>-2`, then `-3`, and so on, skipping names already in use. The original session keeps running unchanged.
 

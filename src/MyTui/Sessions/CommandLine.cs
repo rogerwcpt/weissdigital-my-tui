@@ -14,6 +14,97 @@ internal static class CommandLine
         return text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 
+    /// <summary>
+    /// Splits a command line such as <c>claude --resume</c> into executable and arguments,
+    /// supporting single and double quotes without stripping Windows path backslashes.
+    /// </summary>
+    internal static IReadOnlyList<string> SplitCommandLine(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return [];
+        }
+
+        var tokens = new List<string>();
+        var current = new System.Text.StringBuilder();
+        bool inSingle = false;
+        bool inDouble = false;
+        bool hasToken = false;
+
+        for (int i = 0; i < text.Length; i++)
+        {
+            char ch = text[i];
+            if (inSingle)
+            {
+                if (ch == '\'')
+                {
+                    inSingle = false;
+                }
+                else
+                {
+                    current.Append(ch);
+                }
+
+                continue;
+            }
+
+            if (inDouble)
+            {
+                if (ch == '"')
+                {
+                    inDouble = false;
+                }
+                else if (ch == '\\' && i + 1 < text.Length && text[i + 1] == '"')
+                {
+                    current.Append('"');
+                    i++;
+                }
+                else
+                {
+                    current.Append(ch);
+                }
+
+                continue;
+            }
+
+            if (char.IsWhiteSpace(ch))
+            {
+                if (hasToken)
+                {
+                    tokens.Add(current.ToString());
+                    current.Clear();
+                    hasToken = false;
+                }
+
+                continue;
+            }
+
+            if (ch == '\'')
+            {
+                inSingle = true;
+                hasToken = true;
+                continue;
+            }
+
+            if (ch == '"')
+            {
+                inDouble = true;
+                hasToken = true;
+                continue;
+            }
+
+            current.Append(ch);
+            hasToken = true;
+        }
+
+        if (hasToken)
+        {
+            tokens.Add(current.ToString());
+        }
+
+        return tokens;
+    }
+
     internal static string? Resolve(string command) =>
         Resolve(command, OperatingSystem.IsWindows(), Environment.GetEnvironmentVariable, File.Exists);
 

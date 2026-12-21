@@ -41,11 +41,14 @@ internal sealed class SessionScreen : IDisposable
     private readonly Label _note;
     private readonly Label _copyToast;
     private readonly Label _hint;
+    private readonly Label _resumePrompt;
+    private bool _resumePromptShown;
     private readonly Label _commands;
     private readonly FramePacer _pacer = new();
     private long _fastUntil;
     private readonly HashSet<Session> _unseen = [];
-    private readonly HashSet<Session> _rang = [];
+    private readonly AttentionThrottle _bellThrottle = new();
+    private readonly Action? _forwardBell;
     private readonly Dictionary<Session, long> _quietUntil = [];
     private SessionManager? _manager;
     private string _root = "";
@@ -152,9 +155,28 @@ internal sealed class SessionScreen : IDisposable
         return width == 1 ? "…" : text[..(width - 1)] + "…";
     }
 
-    internal SessionScreen(IApplication app)
+    internal static string ResumePromptText(string resumeCommand) =>
+        $"[Enter] Resume: {resumeCommand}  [n] Fresh shell";
+
+    internal static bool IsFreshShellKey(Key key)
+    {
+        if (key == Key.Esc && !key.IsCtrl && !key.IsAlt && !key.IsShift)
+        {
+            return true;
+        }
+
+        if (key.IsCtrl || key.IsAlt)
+        {
+            return false;
+        }
+
+        return key == Key.N || key == Key.N.WithShift || key.AsRune.Value is 'n' or 'N';
+    }
+
+    internal SessionScreen(IApplication app, Action? forwardBell = null)
     {
         _app = app;
+        _forwardBell = forwardBell;
         // Cmd+K is handled here, before a focused text field can treat it as the letter k.
         _app.Keyboard.KeyDown += (_, key) => OnCommandChord(key);
         _app.Keyboard.KeyUp += (_, key) =>
@@ -169,7 +191,7 @@ internal sealed class SessionScreen : IDisposable
         {
             mouse.MouseEvent += OnAppMouse;
         }
-        _grid = new CellGridView(HandleChord, StartFocused, CopyText, OpenLink);
+        _grid = new CellGridView(HandleChord, StartFromGridEnter, CopyText, OpenLink, HandleIdleGridKey);
         _hint = new Label
         {
             X = 0,
@@ -178,6 +200,16 @@ internal sealed class SessionScreen : IDisposable
             Height = 1,
             CanFocus = false,
             Text = "F9 opens commands, including New session.",
+        };
+        _resumePrompt = new Label
+        {
+            X = 0,
+            Y = 0,
+            Width = Dim.Fill(),
+            Height = 1,
+            CanFocus = false,
+            Visible = false,
+            Text = "",
         };
         _tree = new FileTree(this, new DelegateTreeBuilder<FileNode>(
             node => Workspace.Children(_root, node.Path),
@@ -275,7 +307,7 @@ internal sealed class SessionScreen : IDisposable
             Visible = false,
             CanFocus = true,
         };
-        _terminal.Add(_grid, _hint);
+        _terminal.Add(_grid, _hint, _resumePrompt);
         // A click redraws a frame and clears the area under it. The grid would then skip
         // cells it still has cached. A parent clear has to schedule a full paint first.
         _terminal.ClearingViewport += (_, _) => _grid.Repaint();
@@ -532,6 +564,9 @@ internal sealed class SessionScreen : IDisposable
             case AppCommand.Paste:
                 PasteClipboard();
                 break;
+            case AppCommand.NextAttention:
+                FocusNextAttention();
+                break;
         }
 
         UpdateStatus();
@@ -582,7 +617,7 @@ internal sealed class SessionScreen : IDisposable
         _manager.Duplicate(source);
         RefreshLabels();
         ShowSession(_manager.FocusedIndex);
-        OpenFocused();
+        OpenFocused(resume: false);
     }
 
     /// <summary>Starts a copy of the focused session and sends the current selection to it as a command.</summary>
@@ -604,7 +639,7 @@ internal sealed class SessionScreen : IDisposable
         Session copy = _manager.Duplicate(source);
         RefreshLabels();
         ShowSession(_manager.FocusedIndex);
-        OpenFocused();
+        OpenFocused(resume: false);
         if (copy.Terminal is not { } terminal || !copy.IsRunning)
         {
             Note(string.IsNullOrEmpty(copy.StartError) ? "Could not start the session" : copy.StartError);
@@ -850,6 +885,7 @@ internal sealed class SessionScreen : IDisposable
             _grid.Visible = false;
             _hint.Visible = true;
             _grid.Live = false;
+            UpdateResumePrompt();
             RefreshWindowTitle();
             ClearTree();
             ShowPreview(null);
@@ -908,6 +944,7 @@ internal sealed class SessionScreen : IDisposable
         _grid.Session = null;
         session.Stop(force: true);
         Forget(session);
+        UpdateResumePrompt();
         SyncLabel(_manager.FocusedIndex);
         UpdateStatus();
         _grid.Repaint();
@@ -1177,6 +1214,9 @@ internal sealed class SessionScreen : IDisposable
         {
             case "new":
                 NewSession();
+                break;
+            case "next-attention":
+                FocusNextAttention();
                 break;
             case "duplicate":
                 DuplicateSession();
@@ -1462,6 +1502,27 @@ internal sealed class SessionScreen : IDisposable
         if (!listHadFocus)
         {
             FocusPane();
+        }
+    }
+
+    private void FocusNextAttention()
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        int next = _manager.NextAttentionIndex();
+        if (next < 0)
+        {
+            return;
+        }
+
+        SwitchSession(next);
+        if (_manager.Focused is { HasAttention: true } current)
+        {
+            current.HasAttention = false;
+            SyncLabel(_manager.FocusedIndex);
         }
     }
 
@@ -1800,10 +1861,11 @@ internal sealed class SessionScreen : IDisposable
     }
 
     /// <summary>
-    /// Enter, a double-click in the session list, or the palette. A stopped session starts.
+    /// Enter, a double-click in the session list, or the palette. A stopped session starts
+    /// (using <see cref="Session.ResumeCommand"/> when defined and <paramref name="resume"/> is not false).
     /// A running one only takes focus, on whichever tab it is already showing.
     /// </summary>
-    private void OpenFocused()
+    private void OpenFocused(bool? resume = null)
     {
         if (_modal || _manager?.Focused is not Session session)
         {
@@ -1828,22 +1890,40 @@ internal sealed class SessionScreen : IDisposable
                 ApplyLayout();
             }
 
-            StartFocused();
+            StartFocused(resume ?? session.HasResumePrompt);
         }
 
         FocusPane();
     }
 
-    private void StartFocused()
+    private bool HasActiveResumePrompt => _manager?.Focused?.HasResumePrompt == true;
+
+    private void StartFromGridEnter() => StartFocused(resume: HasActiveResumePrompt);
+
+    private bool HandleIdleGridKey(Key key)
+    {
+        if (!HasActiveResumePrompt || !IsFreshShellKey(key))
+        {
+            return false;
+        }
+
+        StartFocused(resume: false);
+        return true;
+    }
+
+    private void StartFocused(bool resume = false)
     {
         if (_manager?.Focused is not Session session || session.IsRunning)
         {
             return;
         }
 
+        // Reclaim row 0 from the resume prompt before measuring PTY rows.
+        SetResumePromptVisible(false, "");
+
         try
         {
-            session.Start(Columns(), Rows());
+            session.Start(Columns(), Rows(), resume);
             NoteStarted(session);
             _grid.Session = session.Terminal;
             _grid.Live = session.Tab == SessionTab.Terminal;
@@ -1851,11 +1931,34 @@ internal sealed class SessionScreen : IDisposable
         catch (Exception ex) when (ex is IOException or InvalidOperationException or PlatformNotSupportedException)
         {
             session.StartError = ex.Message;
+            Note(ex.Message);
         }
 
+        UpdateResumePrompt();
         SyncLabel(_manager.FocusedIndex);
         UpdateStatus();
         ResizeActive();
+    }
+
+    private void UpdateResumePrompt()
+    {
+        Session? session = _manager?.Focused;
+        bool show = session is not null && session.HasResumePrompt;
+        SetResumePromptVisible(show, show ? ResumePromptText(session!.ResumeCommand!) : "");
+    }
+
+    private void SetResumePromptVisible(bool visible, string text)
+    {
+        _resumePrompt.Visible = visible;
+        _resumePrompt.Text = text;
+        if (visible != _resumePromptShown)
+        {
+            _resumePromptShown = visible;
+            _grid.Y = visible ? 1 : 0;
+            _terminal.SetNeedsLayout();
+            _terminal.Layout();
+            _grid.Repaint();
+        }
     }
 
     private void ShowSession(int index)
@@ -1866,6 +1969,7 @@ internal sealed class SessionScreen : IDisposable
             _grid.Live = false;
             _grid.Visible = false;
             _hint.Visible = true;
+            UpdateResumePrompt();
             UpdateStatus();
             return;
         }
@@ -1874,7 +1978,7 @@ internal sealed class SessionScreen : IDisposable
         _manager.Focus(index);
         Session session = _manager.Sessions[index];
         _unseen.Remove(session);
-        _rang.Remove(session);
+        session.HasAttention = false;
         if (session.Tab == SessionTab.Preview)
         {
             _previewOpen = true;
@@ -1886,6 +1990,7 @@ internal sealed class SessionScreen : IDisposable
         _grid.Visible = true;
         _grid.Session = session.Terminal;
         _grid.Live = session.Tab == SessionTab.Terminal;
+        UpdateResumePrompt();
         RefreshWindowTitle();
         SelectTab(session.Tab);
         RefreshFiles();
@@ -2527,7 +2632,7 @@ internal sealed class SessionScreen : IDisposable
         bool active = _manager is not null && index == _manager.FocusedIndex;
         if (!active)
         {
-            label = ActivityLabel(label, _unseen.Contains(session), _rang.Contains(session));
+            label = ActivityLabel(label, _unseen.Contains(session), session.HasAttention);
         }
 
         return SessionRow(label, _list.Viewport.Width, active,
@@ -2636,10 +2741,8 @@ internal sealed class SessionScreen : IDisposable
             }
         }
 
-        for (int i = 0; i < _manager.Sessions.Count && i < _labels.Count; i++)
-        {
-            SyncLabel(i);
-        }
+        TerminalSession? active = _grid.Session;
+        PollActivity();
 
         if (_manager.Focused is { ShowingScriptOutput: true, Script: { } script }
             && ReferenceEquals(script, _shownScript) && _preview.Visible)
@@ -2653,8 +2756,6 @@ internal sealed class SessionScreen : IDisposable
 
         UpdateStatus();
         ResizeActive();
-        TerminalSession? active = _grid.Session;
-        NoteActivity(active);
         if (active is null)
         {
             return true;
@@ -2676,33 +2777,50 @@ internal sealed class SessionScreen : IDisposable
         return true;
     }
 
-    private void NoteStarted(Session session)
-    {
-        if (session.Terminal is TerminalSession terminal)
-        {
-            terminal.ConsumeDirty();
-            terminal.ConsumeBell();
-        }
-
-        _unseen.Remove(session);
-        _rang.Remove(session);
-        _quietUntil[session] = Environment.TickCount64 + 1000;
-    }
-
-    private void Forget(Session session)
-    {
-        _unseen.Remove(session);
-        _rang.Remove(session);
-        _quietUntil.Remove(session);
-    }
-
-    private void NoteActivity(TerminalSession? active)
+    internal void PollActivity()
     {
         if (_manager is null)
         {
             return;
         }
 
+        NoteActivity();
+        for (int i = 0; i < _manager.Sessions.Count && i < _labels.Count; i++)
+        {
+            SyncLabel(i);
+        }
+    }
+
+    private void NoteStarted(Session session)
+    {
+        if (session.Terminal is TerminalSession terminal)
+        {
+            terminal.ConsumeDirty();
+            terminal.ConsumeAttention();
+        }
+
+        _unseen.Remove(session);
+        session.HasAttention = false;
+        _bellThrottle.Forget(session.Id);
+        _quietUntil[session] = Environment.TickCount64 + 1000;
+    }
+
+    private void Forget(Session session)
+    {
+        _unseen.Remove(session);
+        session.HasAttention = false;
+        _bellThrottle.Forget(session.Id);
+        _quietUntil.Remove(session);
+    }
+
+    private void NoteActivity()
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        Session? focused = _manager.Focused;
         long now = Environment.TickCount64;
         foreach (Session session in _manager.Sessions)
         {
@@ -2711,10 +2829,19 @@ internal sealed class SessionScreen : IDisposable
                 continue;
             }
 
-            bool bell = terminal.ConsumeBell();
-            if (active is not null && ReferenceEquals(terminal, active))
+            PtySignal signals = terminal.ConsumeAttention();
+            if (ReferenceEquals(session, focused))
             {
                 continue;
+            }
+
+            if (signals != PtySignal.None)
+            {
+                session.HasAttention = true;
+                if (_bellThrottle.TryAcquire(session.Id, now))
+                {
+                    ForwardBellToHost();
+                }
             }
 
             bool quiet = _quietUntil.TryGetValue(session, out long until) && now < until;
@@ -2724,16 +2851,33 @@ internal sealed class SessionScreen : IDisposable
                 continue;
             }
 
-            if (bell)
-            {
-                _rang.Add(session);
-            }
-
             if (terminal.IsDirty)
             {
                 _unseen.Add(session);
                 terminal.ConsumeDirty();
             }
+        }
+    }
+
+    private void ForwardBellToHost()
+    {
+        if (_forwardBell is not null)
+        {
+            _forwardBell();
+            return;
+        }
+
+        if (Console.IsOutputRedirected)
+        {
+            return;
+        }
+
+        try
+        {
+            _app.Driver?.WriteRaw("\a");
+        }
+        catch (IOException)
+        {
         }
     }
 
@@ -2824,6 +2968,13 @@ internal sealed class SessionScreen : IDisposable
             if (key == Key.Enter)
             {
                 _screen.OpenFocused();
+                key.Handled = true;
+                return true;
+            }
+
+            if (_screen.HasActiveResumePrompt && IsFreshShellKey(key))
+            {
+                _screen.OpenFocused(resume: false);
                 key.Handled = true;
                 return true;
             }

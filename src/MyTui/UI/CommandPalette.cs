@@ -25,6 +25,7 @@ internal static class CommandPalette
     private static readonly Entry[] Entries = Sort(
     [
         new("Session", "New session", "", "new"),
+        new("Session", "Next waiting session", AppKeys.NextAttentionText, "next-attention"),
         new("Session", "Duplicate session", AppKeys.DuplicateText, "duplicate"),
         new("Session", "Start the session", "", "start"),
         new("Session", "Open folder", "", "open"),

@@ -18,6 +18,7 @@ internal enum AppCommand
     Restore,
     Copy,
     Paste,
+    NextAttention,
 }
 
 /// <summary>
@@ -26,7 +27,7 @@ internal enum AppCommand
 /// panels from any view. F11 maximizes the focused panel and F12 restores the layout, also from
 /// any view. F5 through F8 act only while Sessions or Files has focus. Session
 /// numbers are Ctrl+Option+1 through Ctrl+Option+9, and Ctrl+Option+0 for session 10, from any
-/// panel. Option is the Alt modifier.
+/// panel. Ctrl+Option+N jumps to the next session needing attention. Option is the Alt modifier.
 /// Named AppKeys because KeyBindings is Terminal.Gui's type.
 /// </summary>
 internal static class AppKeys
@@ -71,6 +72,8 @@ internal static class AppKeys
 
     internal const string PasteText = "Ctrl+Shift+V";
 
+    internal const string NextAttentionText = "Ctrl+Option+N";
+
     /// <summary>
     /// Ctrl+Option+1 through Ctrl+Option+9 select sessions 1 through 9.
     /// Ctrl+Option+0 selects session 10. The index is zero-based.
@@ -93,6 +96,12 @@ internal static class AppKeys
     internal static bool TryRoute(Key key, out AppCommand command)
     {
         command = default;
+        if (key == Key.N.WithCtrl.WithAlt)
+        {
+            command = AppCommand.NextAttention;
+            return true;
+        }
+
         if (key.IsAlt)
         {
             return false;
