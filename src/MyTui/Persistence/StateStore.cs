@@ -30,6 +30,8 @@ internal sealed class PersistedSession
 
     public string Command { get; set; } = "";
 
+    public string? ResumeCommand { get; set; }
+
     public List<string> Args { get; set; } = [];
 
     public Dictionary<string, string> Env { get; set; } = [];

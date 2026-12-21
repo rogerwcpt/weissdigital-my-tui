@@ -20,8 +20,9 @@ internal sealed class TerminalSession : IDisposable
     private readonly string _name;
     private PtySession? _pty;
     private string _title = "";
+    private readonly PtyAttentionScanner _attention = new();
     private int _dirty = 1;
-    private int _bell;
+    private int _attentionSignals;
     private bool _disposed;
     private PaintedCell[] _drawA = [];
     private PaintedCell[] _drawB = [];
@@ -257,7 +258,7 @@ internal sealed class TerminalSession : IDisposable
 
     internal bool ConsumeDirty() => Interlocked.Exchange(ref _dirty, 0) == 1;
 
-    internal bool ConsumeBell() => Interlocked.Exchange(ref _bell, 0) == 1;
+    internal PtySignal ConsumeAttention() => (PtySignal)Interlocked.Exchange(ref _attentionSignals, 0);
 
     /// <summary>Wheel over the grid. Scroll is the shell case. Bytes go straight to the program.</summary>
     internal byte[]? Wheel(bool up, int column, int row, out bool scroll)
@@ -465,7 +466,6 @@ internal sealed class TerminalSession : IDisposable
         options.MaxScrollbackLines = 10_000;
         options.OnWritePty = WriteReply;
         options.OnTitleChanged = OnTitleChanged;
-        options.OnBell = () => Interlocked.Exchange(ref _bell, 1);
     }
 
     private void OnTitleChanged()
@@ -493,6 +493,12 @@ internal sealed class TerminalSession : IDisposable
             if (_disposed)
             {
                 return;
+            }
+
+            PtySignal signals = _attention.Scan(bytes);
+            if (signals != PtySignal.None)
+            {
+                Interlocked.Or(ref _attentionSignals, (int)signals);
             }
 
             _vt.VTWrite(bytes);

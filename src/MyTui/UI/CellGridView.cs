@@ -35,12 +35,18 @@ internal sealed class CellGridView : View
     private int _gridWidth = -1;
     private int _gridHeight = -1;
 
-    internal CellGridView(Func<Key, bool, bool> chords, Action start, Action<string> copyText, Action<string> openLink)
+    internal CellGridView(
+        Func<Key, bool, bool> chords,
+        Action start,
+        Action<string> copyText,
+        Action<string> openLink,
+        Func<Key, bool>? idleKey = null)
     {
         _chords = chords;
         _start = start;
         _copyText = copyText;
         _openLink = openLink;
+        _idleKey = idleKey;
         CanFocus = true;
         MousePositionTracking = true;
         Width = Dim.Fill();
@@ -59,6 +65,8 @@ internal sealed class CellGridView : View
     private Action<string> _copyText { get; }
 
     private Action<string> _openLink { get; }
+
+    private Func<Key, bool>? _idleKey { get; }
 
     internal TerminalSession? Session
     {
@@ -190,6 +198,7 @@ internal sealed class CellGridView : View
 
         if (idle)
         {
+            _idleKey?.Invoke(key);
             return true;
         }
 

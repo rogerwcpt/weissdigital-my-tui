@@ -39,6 +39,18 @@ public class AppKeysTests
         Assert.Equal(AppCommand.Copy, command);
         Assert.True(AppKeys.TryRoute(Key.V.WithCtrl.WithShift, out command));
         Assert.Equal(AppCommand.Paste, command);
+        Assert.True(AppKeys.TryRoute(Key.N.WithCtrl.WithAlt, out command));
+        Assert.Equal(AppCommand.NextAttention, command);
+        Assert.False(AppKeys.TryRoute(Key.N, out _));
+        Assert.False(AppKeys.TryRoute(Key.N.WithAlt, out _));
+    }
+
+    [Fact]
+    public void KittyCtrlOptionNRoutesToNextAttention()
+    {
+        Key key = CommandChord.Parse("\u001b[110;7u")!;
+        Assert.True(AppKeys.TryRoute(key, out AppCommand command));
+        Assert.Equal(AppCommand.NextAttention, command);
     }
 
     [Theory]

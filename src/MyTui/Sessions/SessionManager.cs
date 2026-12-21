@@ -52,9 +52,10 @@ internal sealed class SessionManager
         string cwd,
         string command,
         IReadOnlyList<string> args,
-        IReadOnlyDictionary<string, string>? env = null)
+        IReadOnlyDictionary<string, string>? env = null,
+        string? resumeCommand = null)
     {
-        var session = Session.Create(name, cwd, command, args, env);
+        var session = Session.Create(name, cwd, command, args, env, resumeCommand);
         _sessions.Add(session);
         _focused = _sessions.Count - 1;
         Save();
@@ -106,6 +107,30 @@ internal sealed class SessionManager
 
         _focused = index;
         Save();
+    }
+
+    /// <summary>
+    /// Index of the next session after the focused one where <see cref="Session.HasAttention"/> is set,
+    /// wrapping around to the top of the list. Returns -1 when no session needs attention.
+    /// </summary>
+    internal int NextAttentionIndex()
+    {
+        int count = _sessions.Count;
+        if (count == 0)
+        {
+            return -1;
+        }
+
+        for (int offset = 1; offset <= count; offset++)
+        {
+            int candidate = (_focused + offset) % count;
+            if (_sessions[candidate].HasAttention)
+            {
+                return candidate;
+            }
+        }
+
+        return -1;
     }
 
     internal bool MoveFocused(int delta)

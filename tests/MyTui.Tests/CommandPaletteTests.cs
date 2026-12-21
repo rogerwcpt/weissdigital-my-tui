@@ -106,6 +106,7 @@ public class CommandPaletteTests
     [InlineData("toggle-terminal", "F2")]
     [InlineData("toggle-files", "F3")]
     [InlineData("duplicate", "F5")]
+    [InlineData("next-attention", "Ctrl+Option+N")]
     [InlineData("maximize", "F11")]
     [InlineData("restore", "F12")]
     [InlineData("refresh-terminal", "")]
@@ -129,7 +130,7 @@ public class CommandPaletteTests
         Assert.All(entries.Where(entry => entry.Group != "Clipboard"
                 && entry.Id is not ("quit" or "preview" or "close" or "hide" or "duplicate"
                     or "toggle-terminal" or "toggle-files" or "delete-file" or "create-folder"
-                    or "copy-file" or "move-file" or "maximize" or "restore")),
+                    or "copy-file" or "move-file" or "maximize" or "restore" or "next-attention")),
             entry => Assert.Empty(entry.Detail));
     }
 
