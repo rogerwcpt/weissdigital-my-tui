@@ -50,6 +50,9 @@ public class CommandPaletteTests
     [InlineData("Restore layout", "restore")]
     [InlineData("Show Terminal", "terminal")]
     [InlineData("Show Files", "files")]
+    [InlineData("Close Split Terminal", "close-split")]
+    [InlineData("Previous Split Terminal", "previous-split")]
+    [InlineData("Next Split Terminal", "next-split")]
     [InlineData("sort sessions by name", "sort")]
     [InlineData("force stop terminal", "stop")]
     [InlineData("reveal", "reveal")]
@@ -57,6 +60,18 @@ public class CommandPaletteTests
     {
         Assert.Equal(id, Assert.Single(CommandPalette.Matches(query, filesActive: false)).Id);
         Assert.Equal(id, Assert.Single(CommandPalette.Matches(query, filesActive: true)).Id);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SplitTerminalCommandsAreSearchableInEitherTab(bool filesActive)
+    {
+        List<CommandPalette.Entry> splitMatches = CommandPalette.Matches("split terminal", filesActive).ToList();
+        Assert.Contains(splitMatches, entry => entry.Id == "split-terminal" && entry.Title == "Split Terminal");
+        Assert.Contains(splitMatches, entry => entry.Id == "close-split" && entry.Title == "Close Split Terminal");
+        Assert.Contains(splitMatches, entry => entry.Id == "previous-split" && entry.Detail == "Ctrl+Shift+Left");
+        Assert.Contains(splitMatches, entry => entry.Id == "next-split" && entry.Detail == "Ctrl+Shift+Right");
     }
 
     [Fact]
@@ -109,6 +124,8 @@ public class CommandPaletteTests
     [InlineData("next-attention", "Ctrl+Option+N")]
     [InlineData("maximize", "F11")]
     [InlineData("restore", "F12")]
+    [InlineData("previous-split", "Ctrl+Shift+Left")]
+    [InlineData("next-split", "Ctrl+Shift+Right")]
     [InlineData("refresh-terminal", "")]
     public void ExistingActionsShowTheirCommanderKeys(string id, string shortcut)
     {
@@ -130,7 +147,8 @@ public class CommandPaletteTests
         Assert.All(entries.Where(entry => entry.Group != "Clipboard"
                 && entry.Id is not ("quit" or "preview" or "close" or "hide" or "duplicate"
                     or "toggle-terminal" or "toggle-files" or "delete-file" or "create-folder"
-                    or "copy-file" or "move-file" or "maximize" or "restore" or "next-attention")),
+                    or "copy-file" or "move-file" or "maximize" or "restore" or "next-attention"
+                    or "previous-split" or "next-split")),
             entry => Assert.Empty(entry.Detail));
     }
 
@@ -143,7 +161,8 @@ public class CommandPaletteTests
             .ToList();
 
         Assert.Equal(
-            ["Maximize/Restore", "Restore layout", "Show Files", "Show Terminal",
+            ["Close Split Terminal", "Maximize/Restore", "Next Split Terminal", "Previous Split Terminal",
+             "Restore layout", "Show Files", "Show Terminal", "Split Terminal",
              "Toggle Center Panel", "Toggle Files Panel", "Toggle Preview Panel",
              "Toggle Sessions Panel", "Toggle Terminal Panel"],
             titles);

@@ -43,6 +43,17 @@ public class AppKeysTests
         Assert.Equal(AppCommand.NextAttention, command);
         Assert.False(AppKeys.TryRoute(Key.N, out _));
         Assert.False(AppKeys.TryRoute(Key.N.WithAlt, out _));
+        Assert.True(AppKeys.TryRoute(Key.CursorLeft.WithCtrl.WithShift, out command));
+        Assert.Equal(AppCommand.PreviousSplit, command);
+        Assert.True(AppKeys.TryRoute(Key.CursorRight.WithCtrl.WithShift, out command));
+        Assert.Equal(AppCommand.NextSplit, command);
+        Assert.False(AppKeys.TryRoute(Key.CursorLeft, out _));
+        Assert.False(AppKeys.TryRoute(Key.CursorLeft.WithCtrl, out _));
+        Assert.False(AppKeys.TryRoute(Key.CursorLeft.WithShift, out _));
+        Assert.False(AppKeys.TryRoute(Key.CursorLeft.WithAlt, out _));
+        Assert.False(AppKeys.TryRoute(Key.CursorRight.WithCtrl, out _));
+        Assert.False(AppKeys.TryRoute(Key.CursorRight.WithShift, out _));
+        Assert.False(AppKeys.TryRoute(Key.CursorRight.WithAlt, out _));
     }
 
     [Fact]

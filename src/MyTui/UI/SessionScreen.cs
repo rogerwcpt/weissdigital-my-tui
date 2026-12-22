@@ -22,6 +22,10 @@ internal sealed class SessionScreen : IDisposable
     private readonly ObservableCollection<string> _labels = [];
     private readonly SessionList _list;
     private readonly CellGridView _grid;
+    private readonly List<CellGridView> _paneGrids = [];
+    private readonly List<TerminalPaneHeader> _paneHeaders = [];
+    private readonly List<TerminalDivider> _paneDividers = [];
+    private readonly TerminalSplitControls _splitControls;
     private readonly FileTree _tree;
     private readonly Label _filesNote;
     private readonly View _terminal;
@@ -59,6 +63,7 @@ internal sealed class SessionScreen : IDisposable
     private bool _contentHidden;
     private MaximizedPanel _maximized;
     private bool _updating;
+    private bool _layingOutPanes;
     private bool _modal;
     private bool _disposed;
     private Window? _window;
@@ -192,6 +197,8 @@ internal sealed class SessionScreen : IDisposable
             mouse.MouseEvent += OnAppMouse;
         }
         _grid = new CellGridView(HandleChord, StartFromGridEnter, CopyText, OpenLink, HandleIdleGridKey);
+        _paneGrids.Add(_grid);
+        _grid.HasFocusChanged += (_, args) => OnGridFocusChanged(_grid, args.NewValue);
         _hint = new Label
         {
             X = 0,
@@ -310,7 +317,8 @@ internal sealed class SessionScreen : IDisposable
         _terminal.Add(_grid, _hint, _resumePrompt);
         // A click redraws a frame and clears the area under it. The grid would then skip
         // cells it still has cached. A parent clear has to schedule a full paint first.
-        _terminal.ClearingViewport += (_, _) => _grid.Repaint();
+        _terminal.ClearingViewport += (_, _) => RepaintGrids();
+        _terminal.ViewportChanged += (_, _) => LayoutTerminalPanes();
         _files.Add(_tree, _filesNote);
         _preview.Add(_markdown, _text, _note, _copyToast);
         Wire(_markdown);
@@ -380,10 +388,11 @@ internal sealed class SessionScreen : IDisposable
             Height = Dim.Fill(),
         };
         Content.Add(_tabs, _preview);
-        Content.ClearingViewport += (_, _) => _grid.Repaint();
+        Content.ClearingViewport += (_, _) => RepaintGrids();
         _sessionsCaption = PanelCaption.Attach(Sessions, () => ToggleMaximize(MaximizedPanel.Sessions), ToggleSessions);
         BorderGlyph.Place(Sessions, '+', atEnd: true, NewSession, boxed: true);
         _contentCaption = PanelCaption.Attach(Content, () => ToggleMaximize(MaximizedPanel.Content), MinimizeContent);
+        _splitControls = TerminalSplitControls.Attach(Content, SplitTerminal, CloseActiveSplit);
         _previewCaption = PanelCaption.Attach(_preview, () => ToggleMaximize(MaximizedPanel.Preview), MinimizePreview);
         _sessionSplitter = new SessionSplitter(Sessions, Content, ResizeSessions, CommitSessionsWidth);
         _previewSplitter = new PreviewSplitter(_preview, ResizePreview, CommitPreviewWidth);
@@ -394,7 +403,7 @@ internal sealed class SessionScreen : IDisposable
     {
         _window = window;
         TitleBar.Attach(window, ShowPalette);
-        window.ClearingViewport += (_, _) => _grid.Repaint();
+        window.ClearingViewport += (_, _) => RepaintGrids();
         window.KeyDown += (_, key) =>
         {
             // Terminal.Gui's quit key would stop the app without asking. Use F10 or the palette.
@@ -437,8 +446,7 @@ internal sealed class SessionScreen : IDisposable
         }
         else
         {
-            _hint.Visible = true;
-            _grid.Visible = false;
+            SyncTerminalPanes();
             UpdateStatus();
         }
 
@@ -567,6 +575,12 @@ internal sealed class SessionScreen : IDisposable
             case AppCommand.NextAttention:
                 FocusNextAttention();
                 break;
+            case AppCommand.PreviousSplit:
+                MoveSplitFocus(-1);
+                break;
+            case AppCommand.NextSplit:
+                MoveSplitFocus(1);
+                break;
         }
 
         UpdateStatus();
@@ -663,13 +677,25 @@ internal sealed class SessionScreen : IDisposable
             preview = markdown;
         }
 
-        string? terminal = _grid.SelectionText();
+        string? terminal = ActiveGrid().SelectionText();
+        if (string.IsNullOrWhiteSpace(terminal))
+        {
+            foreach (CellGridView grid in _paneGrids)
+            {
+                if (grid.SelectionText() is { Length: > 0 } other)
+                {
+                    terminal = other;
+                    break;
+                }
+            }
+        }
+
         if (PreviewHasFocus())
         {
             return FirstText(preview, terminal);
         }
 
-        if (_grid.HasFocus)
+        if (AnyGridHasFocus())
         {
             return FirstText(terminal, preview);
         }
@@ -826,6 +852,7 @@ internal sealed class SessionScreen : IDisposable
             CommandLine.Split(draft.Value.Args));
         session.StartError = null;
         RefreshWindowTitle();
+        RefreshPaneHeaders(session);
         RefreshFiles();
         SyncLabel(_manager.FocusedIndex);
         UpdateStatus();
@@ -856,6 +883,7 @@ internal sealed class SessionScreen : IDisposable
 
         _manager.Rename(session, name);
         RefreshWindowTitle();
+        RefreshPaneHeaders(session);
         SyncLabel(_manager.FocusedIndex);
         UpdateStatus();
     }
@@ -872,9 +900,12 @@ internal sealed class SessionScreen : IDisposable
             return;
         }
 
-        if (_grid.Session == session.Terminal)
+        foreach (CellGridView grid in _paneGrids)
         {
-            _grid.Session = null;
+            if (session.Panes.Any(pane => ReferenceEquals(pane.Terminal, grid.Session)))
+            {
+                grid.Session = null;
+            }
         }
 
         _manager.Close(session);
@@ -882,9 +913,7 @@ internal sealed class SessionScreen : IDisposable
         RefreshLabels();
         if (_manager.Sessions.Count == 0)
         {
-            _grid.Visible = false;
-            _hint.Visible = true;
-            _grid.Live = false;
+            SyncTerminalPanes();
             UpdateResumePrompt();
             RefreshWindowTitle();
             ClearTree();
@@ -920,7 +949,7 @@ internal sealed class SessionScreen : IDisposable
 
     private void ForceStopTerminal()
     {
-        if (_modal || _manager?.Focused is not Session session || !session.IsRunning)
+        if (_modal || _manager?.Focused is not Session session || !session.ActivePane.IsRunning)
         {
             return;
         }
@@ -941,13 +970,18 @@ internal sealed class SessionScreen : IDisposable
             return;
         }
 
-        _grid.Session = null;
-        session.Stop(force: true);
-        Forget(session);
+        CellGridView grid = ActiveGrid();
+        grid.Session = null;
+        session.StopPane(session.ActivePane, force: true);
+        if (!session.IsRunning)
+        {
+            Forget(session);
+        }
+
         UpdateResumePrompt();
         SyncLabel(_manager.FocusedIndex);
         UpdateStatus();
-        _grid.Repaint();
+        grid.Repaint();
         Note("Terminal stopped. Enter starts it again.");
     }
 
@@ -1017,6 +1051,11 @@ internal sealed class SessionScreen : IDisposable
         }
 
         _disposed = true;
+        foreach (TerminalDivider divider in _paneDividers)
+        {
+            divider.CancelDrag();
+        }
+
         _sessionSplitter.Dispose();
         _previewSplitter.Dispose();
         if (_app.Mouse is { } mouse)
@@ -1103,7 +1142,7 @@ internal sealed class SessionScreen : IDisposable
         ApplyScheme(_text, HostTheme.Preview());
         ApplyCopyToastScheme();
         _window?.SetNeedsDraw();
-        _grid.Repaint();
+        RepaintGrids();
     }
 
     /// <summary>
@@ -1284,6 +1323,18 @@ internal sealed class SessionScreen : IDisposable
             case "files":
                 ShowTab(SessionTab.Files);
                 break;
+            case "split-terminal":
+                SplitTerminal();
+                break;
+            case "close-split":
+                CloseActiveSplit();
+                break;
+            case "previous-split":
+                MoveSplitFocus(-1);
+                break;
+            case "next-split":
+                MoveSplitFocus(1);
+                break;
             case "hide":
                 ToggleSessions();
                 break;
@@ -1420,10 +1471,11 @@ internal sealed class SessionScreen : IDisposable
             return;
         }
 
-        string? text = _grid.SelectionText();
+        CellGridView grid = ActiveGrid();
+        string? text = grid.SelectionText();
         if (string.IsNullOrEmpty(text))
         {
-            text = _grid.Session?.Capture().PlainText;
+            text = grid.Session?.Capture().PlainText;
         }
 
         CopyText(text ?? "");
@@ -1836,7 +1888,7 @@ internal sealed class SessionScreen : IDisposable
 
     private void PasteClipboard()
     {
-        if (_grid.Session is not TerminalSession session || session.HasExited || !session.IsRunning)
+        if (ActiveGrid().Session is not TerminalSession session || session.HasExited || !session.IsRunning)
         {
             return;
         }
@@ -1872,7 +1924,7 @@ internal sealed class SessionScreen : IDisposable
             return;
         }
 
-        if (!session.IsRunning)
+        if (!session.ActivePane.IsRunning)
         {
             // The new process is sized from the terminal pane. Reveal it before starting.
             if (_contentHidden || _maximized is MaximizedPanel.Sessions or MaximizedPanel.Preview || session.Tab != SessionTab.Terminal)
@@ -1884,10 +1936,9 @@ internal sealed class SessionScreen : IDisposable
                 }
 
                 _manager.SetTab(session, SessionTab.Terminal);
-                _hint.Visible = false;
-                _grid.Visible = true;
                 SelectTab(SessionTab.Terminal);
                 ApplyLayout();
+                SyncTerminalPanes();
             }
 
             StartFocused(resume ?? session.HasResumePrompt);
@@ -1913,7 +1964,7 @@ internal sealed class SessionScreen : IDisposable
 
     private void StartFocused(bool resume = false)
     {
-        if (_manager?.Focused is not Session session || session.IsRunning)
+        if (_manager?.Focused is not Session session || session.ActivePane.IsRunning)
         {
             return;
         }
@@ -1921,16 +1972,20 @@ internal sealed class SessionScreen : IDisposable
         // Reclaim row 0 from the resume prompt before measuring PTY rows.
         SetResumePromptVisible(false, "");
 
+        TerminalPane pane = session.ActivePane;
+        CellGridView grid = ActiveGrid();
         try
         {
-            session.Start(Columns(), Rows(), resume);
-            NoteStarted(session);
-            _grid.Session = session.Terminal;
-            _grid.Live = session.Tab == SessionTab.Terminal;
+            int columns = grid.Viewport.Width > 1 ? grid.Viewport.Width : Columns();
+            int rows = grid.Viewport.Height > 1 ? grid.Viewport.Height : Rows();
+            session.StartPane(pane, columns, rows, resume);
+            NoteStarted(session, pane);
+            grid.Session = pane.Terminal;
+            grid.Live = session.Tab == SessionTab.Terminal;
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or PlatformNotSupportedException)
         {
-            session.StartError = ex.Message;
+            pane.StartError = ex.Message;
             Note(ex.Message);
         }
 
@@ -1954,21 +2009,152 @@ internal sealed class SessionScreen : IDisposable
         if (visible != _resumePromptShown)
         {
             _resumePromptShown = visible;
-            _grid.Y = visible ? 1 : 0;
-            _terminal.SetNeedsLayout();
-            _terminal.Layout();
-            _grid.Repaint();
+            if (_paneGrids.Count <= 1)
+            {
+                _grid.Y = visible ? 1 : 0;
+                _terminal.SetNeedsLayout();
+                _terminal.Layout();
+                _grid.Repaint();
+            }
         }
+    }
+
+    internal void SplitTerminal()
+    {
+        if (_modal || _manager?.Focused is not Session session)
+        {
+            return;
+        }
+
+        if (_contentHidden || _maximized is MaximizedPanel.Sessions or MaximizedPanel.Preview || session.Tab != SessionTab.Terminal)
+        {
+            _contentHidden = false;
+            if (_maximized is MaximizedPanel.Sessions or MaximizedPanel.Preview)
+            {
+                _maximized = MaximizedPanel.None;
+            }
+
+            _manager.SetTab(session, SessionTab.Terminal);
+            SelectTab(SessionTab.Terminal);
+            ApplyLayout();
+        }
+
+        int availableWidth = _terminal.Viewport.Width > 0 ? _terminal.Viewport.Width : Columns();
+        if (!TerminalSplitter.CanSplit(session.Panes.Count, availableWidth))
+        {
+            Note("Not enough room to split");
+            return;
+        }
+
+        TerminalPane newPane;
+        try
+        {
+            newPane = session.AddSplitPane();
+        }
+        catch (InvalidOperationException ex)
+        {
+            Note(ex.Message);
+            return;
+        }
+
+        UpdateResumePrompt();
+        SyncTerminalPanes();
+
+        int index = session.ActivePaneIndex;
+        CellGridView grid = index < _paneGrids.Count ? _paneGrids[index] : _grid;
+        int columns = grid.Viewport.Width > 1
+            ? grid.Viewport.Width
+            : Math.Max(TerminalSplitter.MinimumPaneWidth, availableWidth / session.Panes.Count);
+        int rows = grid.Viewport.Height > 1
+            ? grid.Viewport.Height
+            : Math.Max(1, Rows() - 1);
+        try
+        {
+            session.StartPane(newPane, columns, rows);
+            NoteStarted(session, newPane);
+            grid.Session = newPane.Terminal;
+            grid.Live = session.Tab == SessionTab.Terminal;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or PlatformNotSupportedException)
+        {
+            newPane.StartError = ex.Message;
+            Note(ex.Message);
+        }
+
+        SyncLabel(_manager.FocusedIndex);
+        UpdateStatus();
+        ResizeActive();
+        FocusPane();
+    }
+
+    internal void CloseActiveSplit()
+    {
+        if (_modal || _manager?.Focused is not Session session)
+        {
+            return;
+        }
+
+        CloseSplitPane(session.ActivePaneIndex);
+    }
+
+    internal void MoveSplitFocus(int delta)
+    {
+        if (_modal || _manager?.Focused is not Session session || session.Panes.Count < 2)
+        {
+            return;
+        }
+
+        if (_contentHidden || _maximized is MaximizedPanel.Sessions or MaximizedPanel.Preview || session.Tab != SessionTab.Terminal)
+        {
+            ShowTab(SessionTab.Terminal);
+        }
+
+        int count = session.Panes.Count;
+        int next = (((session.ActivePaneIndex + delta) % count) + count) % count;
+        FocusSplitPane(next);
+    }
+
+    internal void CloseSplitPane(int index)
+    {
+        if (_modal || _manager?.Focused is not Session session)
+        {
+            return;
+        }
+
+        if (session.Panes.Count <= 1)
+        {
+            Note("Cannot close the last terminal");
+            return;
+        }
+
+        if (index < 0 || index >= session.Panes.Count)
+        {
+            return;
+        }
+
+        if (index < _paneGrids.Count)
+        {
+            _paneGrids[index].Session = null;
+        }
+
+        if (!session.ClosePaneAt(index))
+        {
+            return;
+        }
+
+        SyncTerminalPanes();
+        UpdateResumePrompt();
+        SyncLabel(_manager.FocusedIndex);
+        UpdateStatus();
+        ResizeActive();
+        FocusPane();
     }
 
     private void ShowSession(int index)
     {
         if (_manager is null || index < 0 || index >= _manager.Sessions.Count)
         {
-            _grid.Session = null;
-            _grid.Live = false;
-            _grid.Visible = false;
-            _hint.Visible = true;
+            SyncTerminalPanes();
             UpdateResumePrompt();
             UpdateStatus();
             return;
@@ -1986,10 +2172,7 @@ internal sealed class SessionScreen : IDisposable
             _manager.SetTab(session, SessionTab.Terminal);
         }
 
-        _hint.Visible = false;
-        _grid.Visible = true;
-        _grid.Session = session.Terminal;
-        _grid.Live = session.Tab == SessionTab.Terminal;
+        SyncTerminalPanes();
         UpdateResumePrompt();
         RefreshWindowTitle();
         SelectTab(session.Tab);
@@ -2018,9 +2201,10 @@ internal sealed class SessionScreen : IDisposable
         _updating = true;
         _tabs.Value = _panes[(int)tab];
         _updating = false;
+        UpdateSplitControls();
         if (tab == SessionTab.Terminal)
         {
-            _grid.Repaint();
+            RepaintGrids();
         }
     }
 
@@ -2039,14 +2223,15 @@ internal sealed class SessionScreen : IDisposable
 
         var tab = (SessionTab)index;
         _manager.SetTab(session, tab);
-        _grid.Live = tab == SessionTab.Terminal;
+        SetGridsLive(tab == SessionTab.Terminal);
+        UpdateSplitControls();
         if (tab == SessionTab.Files)
         {
             RefreshFiles();
         }
         else
         {
-            _grid.Repaint();
+            RepaintGrids();
         }
 
         FocusPane();
@@ -2091,6 +2276,7 @@ internal sealed class SessionScreen : IDisposable
         _manager?.SetSessionsWidth(null);
         _previewWidth = null;
         _manager?.SetPreviewWidth(null);
+        _manager?.Focused?.ResetPaneWeights();
         // Hiding Preview can transfer focus into Files and select its first row.
         // Do not let that implicit selection reopen the panel we just closed.
         bool updating = _updating;
@@ -2142,7 +2328,7 @@ internal sealed class SessionScreen : IDisposable
         WorkspaceLayout layout = WorkspaceLayout.Compute(_sessionsHidden, _contentHidden, _previewOpen, _maximized);
         if (layout.TabsVisible && _manager?.Focused?.Tab == SessionTab.Terminal)
         {
-            _grid.Repaint();
+            RepaintGrids();
             return;
         }
 
@@ -2161,7 +2347,7 @@ internal sealed class SessionScreen : IDisposable
         if (_manager?.Focused is Session session)
         {
             _manager.SetTab(session, tab);
-            _grid.Live = tab == SessionTab.Terminal;
+            SetGridsLive(tab == SessionTab.Terminal);
             if (tab == SessionTab.Files)
             {
                 RefreshFiles();
@@ -2315,7 +2501,7 @@ internal sealed class SessionScreen : IDisposable
 
         _sessionsWidth = SessionSplitter.ClampWidth(width, Sessions.SuperView?.Viewport.Width ?? 80);
         ApplyLayout();
-        _grid.Repaint();
+        RepaintGrids();
     }
 
     private void CommitSessionsWidth()
@@ -2345,7 +2531,7 @@ internal sealed class SessionScreen : IDisposable
         int available = Content.Viewport.Width;
         _previewWidth = PreviewSplitter.ClampWidth(width, available > 0 ? available : 80);
         ApplyLayout();
-        _grid.Repaint();
+        RepaintGrids();
     }
 
     private void CommitPreviewWidth()
@@ -2415,6 +2601,7 @@ internal sealed class SessionScreen : IDisposable
         _sessionsCaption.Maximized = _maximized == MaximizedPanel.Sessions;
         _contentCaption.Maximized = _maximized == MaximizedPanel.Content;
         _previewCaption.Maximized = _maximized == MaximizedPanel.Preview;
+        UpdateSplitControls();
 
         if (Sessions.SuperView is { } parent)
         {
@@ -2422,6 +2609,7 @@ internal sealed class SessionScreen : IDisposable
             parent.Layout();
         }
 
+        LayoutTerminalPanes();
         ResizeActive();
     }
 
@@ -2460,9 +2648,10 @@ internal sealed class SessionScreen : IDisposable
 
                 break;
             default:
-                if (_grid.Visible)
+                CellGridView grid = ActiveGrid();
+                if (grid.Visible)
                 {
-                    _grid.SetFocus();
+                    grid.SetFocus();
                 }
 
                 break;
@@ -2673,23 +2862,344 @@ internal sealed class SessionScreen : IDisposable
     private void HoldModal()
     {
         _modal = true;
-        _grid.Covered = true;
-        _grid.Repaint();
+        foreach (CellGridView grid in _paneGrids)
+        {
+            grid.Covered = true;
+            grid.Repaint();
+        }
     }
 
     private void ReleaseModal()
     {
         _modal = false;
-        _grid.Covered = false;
-        _grid.Repaint();
+        foreach (CellGridView grid in _paneGrids)
+        {
+            grid.Covered = false;
+            grid.Repaint();
+        }
     }
 
     private void ResizeActive()
     {
-        if (_grid.Live && _grid.Session is TerminalSession session && _grid.Viewport.Width > 1 && _grid.Viewport.Height > 1)
+        foreach (CellGridView grid in _paneGrids)
         {
-            session.Resize(_grid.Viewport.Width, _grid.Viewport.Height);
+            if (grid.Live && grid.Session is TerminalSession session && grid.Viewport.Width > 1 && grid.Viewport.Height > 1)
+            {
+                session.Resize(grid.Viewport.Width, grid.Viewport.Height);
+            }
         }
+    }
+
+    private void RepaintGrids()
+    {
+        foreach (CellGridView grid in _paneGrids)
+        {
+            grid.Repaint();
+        }
+    }
+
+    private void SetGridsLive(bool live)
+    {
+        foreach (CellGridView grid in _paneGrids)
+        {
+            grid.Live = live;
+        }
+    }
+
+    private CellGridView ActiveGrid()
+    {
+        foreach (CellGridView grid in _paneGrids)
+        {
+            if (grid.HasFocus)
+            {
+                return grid;
+            }
+        }
+
+        if (_manager?.Focused is Session session
+            && session.ActivePaneIndex >= 0
+            && session.ActivePaneIndex < _paneGrids.Count)
+        {
+            return _paneGrids[session.ActivePaneIndex];
+        }
+
+        return _grid;
+    }
+
+    private bool AnyGridHasFocus()
+    {
+        foreach (CellGridView grid in _paneGrids)
+        {
+            if (grid.HasFocus)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void OnGridFocusChanged(CellGridView grid, bool hasFocus)
+    {
+        if (!hasFocus || _manager?.Focused is not Session session)
+        {
+            return;
+        }
+
+        int index = _paneGrids.IndexOf(grid);
+        if (index < 0 || index >= session.Panes.Count)
+        {
+            return;
+        }
+
+        session.SetActivePane(index);
+        RefreshPaneHeaders(session);
+    }
+
+    private void FocusSplitPane(int index)
+    {
+        if (_manager?.Focused is not Session session || index < 0 || index >= session.Panes.Count)
+        {
+            return;
+        }
+
+        session.SetActivePane(index);
+        RefreshPaneHeaders(session);
+        if (index < _paneGrids.Count && _paneGrids[index].Visible)
+        {
+            _paneGrids[index].SetFocus();
+        }
+    }
+
+    private void SyncTerminalPanes()
+    {
+        Session? session = _manager?.Focused;
+        int targetCount = session?.Panes.Count ?? 0;
+
+        // Tear down extra grids, headers, and dividers cleanly when shrinking or clearing.
+        for (int i = _paneGrids.Count - 1; i >= Math.Max(1, targetCount); i--)
+        {
+            CellGridView extra = _paneGrids[i];
+            extra.Session = null;
+            _terminal.Remove(extra);
+            extra.Dispose();
+            _paneGrids.RemoveAt(i);
+        }
+
+        int targetHeaders = targetCount > 1 ? targetCount : 0;
+        for (int i = _paneHeaders.Count - 1; i >= targetHeaders; i--)
+        {
+            TerminalPaneHeader header = _paneHeaders[i];
+            _terminal.Remove(header);
+            header.Dispose();
+            _paneHeaders.RemoveAt(i);
+        }
+
+        int targetDividers = Math.Max(0, targetCount - 1);
+        for (int i = _paneDividers.Count - 1; i >= targetDividers; i--)
+        {
+            TerminalDivider divider = _paneDividers[i];
+            divider.CancelDrag();
+            _terminal.Remove(divider);
+            divider.Dispose();
+            _paneDividers.RemoveAt(i);
+        }
+
+        if (session is null || targetCount == 0)
+        {
+            _grid.Session = null;
+            _grid.Live = false;
+            _grid.Visible = false;
+            _grid.X = 0;
+            _grid.Y = 0;
+            _grid.Width = Dim.Fill();
+            _grid.Height = Dim.Fill();
+            _hint.Visible = true;
+            UpdateSplitControls();
+            return;
+        }
+
+        Scheme chrome = HostTheme.Scheme();
+        while (_paneGrids.Count < targetCount)
+        {
+            var extra = new CellGridView(HandleChord, StartFromGridEnter, CopyText, OpenLink, HandleIdleGridKey);
+            extra.HasFocusChanged += (_, args) => OnGridFocusChanged(extra, args.NewValue);
+            ApplyScheme(extra, chrome);
+            _paneGrids.Add(extra);
+            _terminal.Add(extra);
+        }
+
+        while (_paneHeaders.Count < targetHeaders)
+        {
+            int paneIndex = _paneHeaders.Count;
+            var header = new TerminalPaneHeader(paneIndex, FocusSplitPane, CloseSplitPane);
+            ApplyScheme(header, chrome);
+            _paneHeaders.Add(header);
+            _terminal.Add(header);
+        }
+
+        while (_paneDividers.Count < targetDividers)
+        {
+            int dividerIndex = _paneDividers.Count;
+            var divider = new TerminalDivider(dividerIndex, BeginSplitDrag, DragSplitDivider);
+            ApplyScheme(divider, chrome);
+            _paneDividers.Add(divider);
+            _terminal.Add(divider);
+        }
+
+        _hint.Visible = false;
+        bool live = session.Tab == SessionTab.Terminal;
+        for (int i = 0; i < targetCount; i++)
+        {
+            _paneGrids[i].Visible = true;
+            _paneGrids[i].Session = session.Panes[i].Terminal;
+            _paneGrids[i].Live = live;
+            _paneGrids[i].Covered = _modal;
+        }
+
+        for (int i = 0; i < _paneHeaders.Count; i++)
+        {
+            _paneHeaders[i].PaneIndex = i;
+        }
+
+        for (int i = 0; i < _paneDividers.Count; i++)
+        {
+            _paneDividers[i].DividerIndex = i;
+        }
+
+        RefreshPaneHeaders(session);
+        UpdateSplitControls();
+        LayoutTerminalPanes();
+    }
+
+    private void RefreshPaneHeaders(Session session)
+    {
+        for (int i = 0; i < _paneHeaders.Count && i < session.Panes.Count; i++)
+        {
+            string label = $"{i + 1}  {session.Panes[i].DisplayName(session.Name)}";
+            _paneHeaders[i].Label = label;
+            _paneHeaders[i].Active = i == session.ActivePaneIndex;
+        }
+    }
+
+    private void UpdateSplitControls()
+    {
+        Session? session = _manager?.Focused;
+        bool show = session is not null
+            && Content.Visible
+            && _tabs.Visible
+            && session.Tab == SessionTab.Terminal;
+        bool visibilityChanged = _splitControls.Visible != show;
+        _splitControls.Visible = show;
+        _splitControls.CanClose = session is { IsSplit: true };
+        if (visibilityChanged)
+        {
+            _splitControls.SuperView?.SetNeedsDraw();
+        }
+    }
+
+    private void LayoutTerminalPanes()
+    {
+        if (_layingOutPanes)
+        {
+            return;
+        }
+
+        _layingOutPanes = true;
+        try
+        {
+            Session? session = _manager?.Focused;
+            if (session is null || session.Panes.Count <= 1 || _paneGrids.Count <= 1)
+            {
+                _grid.X = 0;
+                _grid.Y = _resumePromptShown ? 1 : 0;
+                _grid.Width = Dim.Fill();
+                _grid.Height = Dim.Fill();
+                if (_terminal.Viewport.Width > 0)
+                {
+                    _terminal.SetNeedsLayout();
+                    _terminal.Layout();
+                }
+
+                return;
+            }
+
+            int count = Math.Min(session.Panes.Count, _paneGrids.Count);
+            int totalWidth = _terminal.Viewport.Width;
+            if (totalWidth <= 0)
+            {
+                totalWidth = Math.Max(80, (count * TerminalSplitter.MinimumPaneWidth) + count - 1);
+            }
+
+            int[] widths = TerminalSplitter.ComputeWidths(session.PaneWeights, totalWidth);
+            int x = 0;
+            for (int i = 0; i < count; i++)
+            {
+                int width = widths[i];
+                if (i < _paneHeaders.Count)
+                {
+                    _paneHeaders[i].X = x;
+                    _paneHeaders[i].Y = 0;
+                    _paneHeaders[i].Width = width;
+                    _paneHeaders[i].Height = 1;
+                }
+
+                _paneGrids[i].X = x;
+                _paneGrids[i].Y = 1;
+                _paneGrids[i].Width = width;
+                _paneGrids[i].Height = Dim.Fill();
+                x += width;
+
+                if (i < count - 1 && i < _paneDividers.Count)
+                {
+                    _paneDividers[i].X = x;
+                    _paneDividers[i].Y = 0;
+                    _paneDividers[i].Width = 1;
+                    _paneDividers[i].Height = Dim.Fill();
+                    x += 1;
+                }
+            }
+
+            _terminal.SetNeedsLayout();
+            _terminal.Layout();
+        }
+        finally
+        {
+            _layingOutPanes = false;
+        }
+    }
+
+    private (int LeftWidth, int RightWidth, double PairWeight) BeginSplitDrag(int dividerIndex)
+    {
+        if (_manager?.Focused is not Session session || dividerIndex < 0 || dividerIndex + 1 >= session.Panes.Count)
+        {
+            return (0, 0, 0);
+        }
+
+        int totalWidth = _terminal.Viewport.Width > 0 ? _terminal.Viewport.Width : 80;
+        int[] widths = TerminalSplitter.ComputeWidths(session.PaneWeights, totalWidth);
+        double pairWeight = session.PaneWeights[dividerIndex] + session.PaneWeights[dividerIndex + 1];
+        return (widths[dividerIndex], widths[dividerIndex + 1], pairWeight);
+    }
+
+    private void DragSplitDivider(int dividerIndex, int leftStartWidth, int rightStartWidth, double pairWeight, int deltaColumns)
+    {
+        if (_modal || _disposed || _manager?.Focused is not Session session)
+        {
+            return;
+        }
+
+        if (dividerIndex < 0 || dividerIndex + 1 >= session.Panes.Count)
+        {
+            return;
+        }
+
+        (double leftWeight, double rightWeight) = TerminalSplitter.DragWeights(
+            leftStartWidth, rightStartWidth, pairWeight, deltaColumns);
+        session.SetAdjacentWeights(dividerIndex, leftWeight, rightWeight);
+        LayoutTerminalPanes();
+        ResizeActive();
+        RepaintGrids();
     }
 
     private int Columns() => _grid.Viewport.Width > 1 ? _grid.Viewport.Width : 80;
@@ -2741,7 +3251,6 @@ internal sealed class SessionScreen : IDisposable
             }
         }
 
-        TerminalSession? active = _grid.Session;
         PollActivity();
 
         if (_manager.Focused is { ShowingScriptOutput: true, Script: { } script }
@@ -2756,22 +3265,21 @@ internal sealed class SessionScreen : IDisposable
 
         UpdateStatus();
         ResizeActive();
-        if (active is null)
+        bool anyTerminal = _paneGrids.Any(grid => grid.Session is not null);
+        if (!anyTerminal)
         {
             return true;
         }
 
         int phase = (int)(Environment.TickCount64 / 500);
-        bool blink = _grid.HasFocus && _grid.CursorBlinking && phase != _blinkPhase;
         if (phase != _blinkPhase)
         {
             _blinkPhase = phase;
-            _grid.Blink(phase % 2 == 0);
-        }
-
-        if (blink)
-        {
-            _grid.SetNeedsDraw();
+            bool cursorOn = phase % 2 == 0;
+            foreach (CellGridView grid in _paneGrids)
+            {
+                grid.Blink(cursorOn);
+            }
         }
 
         return true;
@@ -2791,9 +3299,10 @@ internal sealed class SessionScreen : IDisposable
         }
     }
 
-    private void NoteStarted(Session session)
+    private void NoteStarted(Session session, TerminalPane? pane = null)
     {
-        if (session.Terminal is TerminalSession terminal)
+        TerminalSession? terminal = pane is not null ? pane.Terminal : session.Terminal;
+        if (terminal is not null)
         {
             terminal.ConsumeDirty();
             terminal.ConsumeAttention();
@@ -2824,37 +3333,40 @@ internal sealed class SessionScreen : IDisposable
         long now = Environment.TickCount64;
         foreach (Session session in _manager.Sessions)
         {
-            if (session.Terminal is not TerminalSession terminal)
-            {
-                continue;
-            }
-
-            PtySignal signals = terminal.ConsumeAttention();
-            if (ReferenceEquals(session, focused))
-            {
-                continue;
-            }
-
-            if (signals != PtySignal.None)
-            {
-                session.HasAttention = true;
-                if (_bellThrottle.TryAcquire(session.Id, now))
-                {
-                    ForwardBellToHost();
-                }
-            }
-
             bool quiet = _quietUntil.TryGetValue(session, out long until) && now < until;
-            if (quiet)
+            foreach (TerminalPane pane in session.Panes)
             {
-                terminal.ConsumeDirty();
-                continue;
-            }
+                if (pane.Terminal is not TerminalSession terminal)
+                {
+                    continue;
+                }
 
-            if (terminal.IsDirty)
-            {
-                _unseen.Add(session);
-                terminal.ConsumeDirty();
+                PtySignal signals = terminal.ConsumeAttention();
+                if (ReferenceEquals(session, focused))
+                {
+                    continue;
+                }
+
+                if (signals != PtySignal.None)
+                {
+                    session.HasAttention = true;
+                    if (_bellThrottle.TryAcquire(session.Id, now))
+                    {
+                        ForwardBellToHost();
+                    }
+                }
+
+                if (quiet)
+                {
+                    terminal.ConsumeDirty();
+                    continue;
+                }
+
+                if (terminal.IsDirty)
+                {
+                    _unseen.Add(session);
+                    terminal.ConsumeDirty();
+                }
             }
         }
     }
@@ -2897,12 +3409,26 @@ internal sealed class SessionScreen : IDisposable
         long now = Environment.TickCount64;
         bool showOutput = !_modal
             && !_contentHidden
-            && _grid.Visible
-            && _grid.Live
             && _maximized != MaximizedPanel.Sessions
             && _maximized != MaximizedPanel.Preview;
-        TerminalSession? active = showOutput ? _grid.Session : null;
-        bool busy = active?.IsDirty == true || PendingInput.Any(_app);
+        bool anyDirty = false;
+        bool anySynchronized = false;
+        if (showOutput)
+        {
+            foreach (CellGridView grid in _paneGrids)
+            {
+                if (grid.Visible && grid.Live && grid.Session is { IsDirty: true } active)
+                {
+                    anyDirty = true;
+                    if (active.InSynchronizedUpdate)
+                    {
+                        anySynchronized = true;
+                    }
+                }
+            }
+        }
+
+        bool busy = anyDirty || PendingInput.Any(_app);
         WakeDecision pace = WakePace.Choose(now, busy, _fastUntil);
         _fastUntil = pace.FastUntil;
         if (Application.MaximumIterationsPerSecond != pace.PerSecond)
@@ -2910,15 +3436,21 @@ internal sealed class SessionScreen : IDisposable
             Application.MaximumIterationsPerSecond = pace.PerSecond;
         }
 
-        if (active is null || !active.IsDirty)
+        if (!anyDirty)
         {
             return;
         }
 
-        if (_pacer.ShouldPaint(now, active.InSynchronizedUpdate))
+        if (_pacer.ShouldPaint(now, anySynchronized))
         {
-            active.ConsumeDirty();
-            _grid.SetNeedsDraw();
+            foreach (CellGridView grid in _paneGrids)
+            {
+                if (grid.Visible && grid.Live && grid.Session is { IsDirty: true } active)
+                {
+                    active.ConsumeDirty();
+                    grid.SetNeedsDraw();
+                }
+            }
         }
     }
 

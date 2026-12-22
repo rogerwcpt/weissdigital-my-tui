@@ -11,9 +11,14 @@ internal sealed class Session
 {
     private string? _runningCommand;
     private IReadOnlyList<string>? _runningArgs;
+    private readonly List<TerminalPane> _panes = [];
+    private readonly List<double> _paneWeights = [];
+    private int _activePaneIndex;
 
     private Session()
     {
+        _panes.Add(new TerminalPane { IsPrimary = true });
+        _paneWeights.Add(1.0);
     }
 
     internal Guid Id { get; private init; }
@@ -34,7 +39,17 @@ internal sealed class Session
 
     internal SessionTab Tab { get; set; } = SessionTab.Terminal;
 
-    internal TerminalSession? Terminal { get; private set; }
+    internal IReadOnlyList<TerminalPane> Panes => _panes;
+
+    internal IReadOnlyList<double> PaneWeights => _paneWeights;
+
+    internal int ActivePaneIndex => _activePaneIndex;
+
+    internal TerminalPane ActivePane => _panes[_activePaneIndex];
+
+    internal bool IsSplit => _panes.Count > 1;
+
+    internal TerminalSession? Terminal => ActivePane.Terminal;
 
     internal string? SelectedPath { get; set; }
 
@@ -42,19 +57,26 @@ internal sealed class Session
 
     internal bool ShowingScriptOutput { get; set; }
 
-    internal string? StartError { get; set; }
+    internal string? StartError
+    {
+        get => ActivePane.StartError;
+        set => ActivePane.StartError = value;
+    }
 
     internal bool HasAttention { get; set; }
 
-    internal bool HasResumePrompt => Terminal is null && !string.IsNullOrWhiteSpace(ResumeCommand);
+    internal bool HasResumePrompt => !IsSplit && ActivePane.Terminal is null && !string.IsNullOrWhiteSpace(ResumeCommand);
 
-    internal bool IsRunning => Terminal is { } process && !process.HasExited && process.IsRunning;
+    internal bool IsRunning => _panes.Any(pane => pane.IsRunning);
 
     /// <summary>
     /// A shell is busy while a command is in the foreground or it still has a child process.
     /// Any other command is busy for as long as it is running.
     /// </summary>
-    internal bool IsBusy => IsBusySession(_runningCommand ?? Command, _runningArgs ?? Args, IsRunning, Terminal?.IsBusy == true);
+    internal bool IsBusy => _panes.Any(pane =>
+        pane.IsPrimary
+            ? IsBusySession(_runningCommand ?? Command, _runningArgs ?? Args, pane.IsRunning, pane.Terminal?.IsBusy == true)
+            : pane.IsBusy);
 
     internal string WindowTitle => Name;
 
@@ -62,17 +84,17 @@ internal sealed class Session
     {
         get
         {
-            if (Terminal is null)
+            if (IsRunning)
             {
-                return Name + " · stopped";
+                return Name;
             }
 
-            if (Terminal.HasExited)
+            if (_panes.Any(pane => pane.Terminal is { HasExited: true }))
             {
                 return Name + " · exited";
             }
 
-            return Name;
+            return Name + " · stopped";
         }
     }
 
@@ -246,17 +268,22 @@ internal sealed class Session
 
     internal void Start(int columns, int rows) => Start(columns, rows, resume: false);
 
-    internal void Start(int columns, int rows, bool resume)
+    internal void Start(int columns, int rows, bool resume) => StartPane(ActivePane, columns, rows, resume);
+
+    internal void StartPane(TerminalPane pane, int columns, int rows, bool resume = false)
     {
-        if (IsRunning)
+        if (pane.IsRunning)
         {
             return;
         }
 
-        Terminal?.Dispose();
-        Terminal = null;
-        _runningCommand = null;
-        _runningArgs = null;
+        pane.Terminal?.Dispose();
+        pane.Terminal = null;
+        if (pane.IsPrimary)
+        {
+            _runningCommand = null;
+            _runningArgs = null;
+        }
         if (!Directory.Exists(Cwd))
         {
             throw new IOException($"cwd is not a directory: {Cwd}");
@@ -264,7 +291,7 @@ internal sealed class Session
 
         string command;
         IReadOnlyList<string> args;
-        if (resume && !string.IsNullOrWhiteSpace(ResumeCommand))
+        if (pane.IsPrimary && resume && !string.IsNullOrWhiteSpace(ResumeCommand))
         {
             IReadOnlyList<string> tokens = CommandLine.SplitCommandLine(ResumeCommand);
             if (tokens.Count == 0)
@@ -275,10 +302,15 @@ internal sealed class Session
             command = tokens[0];
             args = tokens.Count > 1 ? tokens.Skip(1).ToArray() : [];
         }
-        else
+        else if (pane.IsPrimary)
         {
             command = Command;
             args = Args;
+        }
+        else
+        {
+            command = pane.Command;
+            args = pane.Args;
         }
 
         string? file = CommandLine.Resolve(command);
@@ -288,18 +320,143 @@ internal sealed class Session
         }
 
         List<string> argv = [file, .. args];
-        Terminal = TerminalSession.Start(
+        pane.Terminal = TerminalSession.Start(
             file,
             argv,
             Math.Max(columns, 1),
             Math.Max(rows, 1),
-            Name,
+            pane.DisplayName(Name),
             Env,
             Cwd);
-        _runningCommand = command;
-        _runningArgs = args;
-        StartError = null;
+        if (pane.IsPrimary)
+        {
+            _runningCommand = command;
+            _runningArgs = args;
+        }
+
+        pane.StartError = null;
         HasAttention = false;
+    }
+
+    internal string ResolveSplitShell()
+    {
+        try
+        {
+            return ShellLocator.Resolve();
+        }
+        catch (InvalidOperationException) when (IsInteractiveShell(Command, Args))
+        {
+            return Command;
+        }
+    }
+
+    /// <summary>Splits the active terminal pane side-by-side into a new shell pane in the same folder.</summary>
+    internal TerminalPane AddSplitPane(string? shellOverride = null)
+    {
+        string shell = string.IsNullOrWhiteSpace(shellOverride) ? ResolveSplitShell() : shellOverride.Trim();
+        var pane = new TerminalPane
+        {
+            IsPrimary = false,
+            Command = shell,
+        };
+        int index = Math.Clamp(_activePaneIndex, 0, _panes.Count - 1);
+        double half = _paneWeights[index] / 2.0;
+        _paneWeights[index] = half;
+        _panes.Insert(index + 1, pane);
+        _paneWeights.Insert(index + 1, half);
+        _activePaneIndex = index + 1;
+        NormalizeWeights();
+        return pane;
+    }
+
+    /// <summary>Closes the pane at <paramref name="index"/> unless it is the last terminal standing.</summary>
+    internal bool ClosePaneAt(int index)
+    {
+        if (_panes.Count <= 1 || index < 0 || index >= _panes.Count)
+        {
+            return false;
+        }
+
+        TerminalPane pane = _panes[index];
+        StopPane(pane);
+
+        double freed = _paneWeights[index];
+        _panes.RemoveAt(index);
+        _paneWeights.RemoveAt(index);
+
+        int receiver = index > 0 ? index - 1 : 0;
+        _paneWeights[receiver] += freed;
+        NormalizeWeights();
+
+        if (_activePaneIndex == index)
+        {
+            _activePaneIndex = Math.Min(index, _panes.Count - 1);
+        }
+        else if (_activePaneIndex > index)
+        {
+            _activePaneIndex--;
+        }
+
+        return true;
+    }
+
+    internal void SetActivePane(int index)
+    {
+        if (index >= 0 && index < _panes.Count)
+        {
+            _activePaneIndex = index;
+        }
+    }
+
+    internal void SetAdjacentWeights(int leftIndex, double leftWeight, double rightWeight)
+    {
+        if (leftIndex < 0 || leftIndex + 1 >= _paneWeights.Count)
+        {
+            return;
+        }
+
+        _paneWeights[leftIndex] = Math.Max(0.001, leftWeight);
+        _paneWeights[leftIndex + 1] = Math.Max(0.001, rightWeight);
+        NormalizeWeights();
+    }
+
+    internal void ResetPaneWeights()
+    {
+        if (_paneWeights.Count == 0)
+        {
+            return;
+        }
+
+        double equal = 1.0 / _paneWeights.Count;
+        for (int i = 0; i < _paneWeights.Count; i++)
+        {
+            _paneWeights[i] = equal;
+        }
+    }
+
+    private void NormalizeWeights()
+    {
+        double total = 0;
+        for (int i = 0; i < _paneWeights.Count; i++)
+        {
+            if (_paneWeights[i] <= 0 || double.IsNaN(_paneWeights[i]) || double.IsInfinity(_paneWeights[i]))
+            {
+                _paneWeights[i] = 1.0;
+            }
+
+            total += _paneWeights[i];
+        }
+
+        if (total <= 0)
+        {
+            ResetPaneWeights();
+            return;
+        }
+
+        for (int i = 0; i < _paneWeights.Count; i++)
+        {
+            _paneWeights[i] /= total;
+        }
     }
 
     internal void RunScript(string path)
@@ -319,11 +476,28 @@ internal sealed class Session
 
     internal void Stop(bool force = false)
     {
-        TerminalSession? process = Terminal;
-        Terminal = null;
-        _runningCommand = null;
-        _runningArgs = null;
+        foreach (TerminalPane pane in _panes)
+        {
+            StopPane(pane, force);
+        }
+
         HasAttention = false;
+    }
+
+    internal void StopPane(TerminalPane pane, bool force = false)
+    {
+        TerminalSession? process = pane.Terminal;
+        pane.Terminal = null;
+        if (pane.IsPrimary)
+        {
+            _runningCommand = null;
+            _runningArgs = null;
+        }
+
+        if (!IsRunning)
+        {
+            HasAttention = false;
+        }
         if (force)
         {
             process?.Kill();

@@ -92,6 +92,8 @@ Host terminals and agent CLIs swallow most key chords, so most commands are in t
 | Ctrl+Option+1 … 9 | Focus sessions 1–9 | Focus sessions 1–9 | Focus sessions 1–9 |
 | Ctrl+Option+0 | Focus session 10 | Focus session 10 | Focus session 10 |
 | Ctrl+Option+N | Jump to next waiting session | Jump to next waiting session | Jump to next waiting session |
+| Ctrl+Shift+Left | Focus previous split terminal | Focus previous split terminal | Focus previous split terminal |
+| Ctrl+Shift+Right | Focus next split terminal | Focus next split terminal | Focus next split terminal |
 
 | Group | Command | What it does |
 | --- | --- | --- |
@@ -109,10 +111,14 @@ Host terminals and agent CLIs swallow most key chords, so most commands are in t
 | Session | Sort Sessions by Name | Sort sessions alphabetically, keeping the selected session and saving the order. |
 | Session | Start the session | Start a stopped session. Enter in the session list does the same. |
 | Session | Templates | Apply a saved template in the new-session dialog. |
+| Layout | Close Split Terminal | Close the focused split terminal pane. The last remaining terminal in a session cannot be closed. |
 | Layout | Maximize/Restore (F11) | Maximize the focused panel or undo its maximization. |
-| Layout | Restore layout (F12) | Return to the default layout: Sessions and the center panel visible, Preview closed, and Sessions at its default width. |
+| Layout | Next Split Terminal (Ctrl+Shift+Right) | Move focus to the next split terminal pane, wrapping around. |
+| Layout | Previous Split Terminal (Ctrl+Shift+Left) | Move focus to the previous split terminal pane, wrapping around. |
+| Layout | Restore layout (F12) | Return to the default layout: Sessions and the center panel visible, Preview closed, Sessions and Preview at their default widths, and split terminal panes equalized. |
 | Layout | Show Files | Show and focus the Files tab; restore the default layout first if Sessions or Preview is maximized. |
 | Layout | Show Terminal | Show and focus the Terminal tab; restore the default layout first if Sessions or Preview is maximized. |
+| Layout | Split Terminal | Split the current terminal side-by-side with a new shell started in the session's initial folder. Also available via `[◫]` on the terminal border, with `[×]` to close splits. |
 | Layout | Toggle Center Panel | Hide or show the session's center area containing Terminal and Files. |
 | Layout | Toggle Files Panel (F3) | Show the Files tab, or hide the center panel when Files is already showing. |
 | Layout | Toggle Preview Panel (F4) | Toggle the preview panel on the right; it stays open while you use the terminal. |
@@ -139,16 +145,17 @@ Drag in a preview to select text; releasing copies it, as in the terminal. The c
 
 File previews check for external changes every half second while visible. Text and Markdown refresh without jumping to the top or following appended content. The scroll position is preserved, or clamped to the remaining content if the file becomes shorter.
 
-Drag the vertical border between Sessions and the main panel to resize the session list. The width is kept while you hide or maximize panels, and it is saved for the next launch. Restore layout returns Sessions to its default width. Both panels keep a minimum width, and the terminal resizes to fit.
-Drag the vertical border between Sessions and the main panel, or between the main panel and Preview, to resize them. Both widths are kept while you hide or maximize panels, and saved for the next launch. Restore layout returns Sessions and Preview to their default widths. Each panel keeps a minimum width, and the terminal resizes to fit.
+Drag the vertical border between Sessions and the main panel, or between the main panel and Preview, to resize them. Both widths are kept while you hide or maximize panels, and saved for the next launch. Restore layout returns Sessions and Preview to their default widths and equalizes split terminal panes without closing them. Each panel keeps a minimum width, and the terminal resizes to fit.
+
+Click `[◫]` on the terminal frame border (or run **Split Terminal** from F9) to split the current terminal side-by-side with a fresh shell started in the session's initial folder. Drag the vertical divider between panes to resize them live, and switch focus with **Ctrl+Shift+Left** / **Ctrl+Shift+Right** (wrapping around) or by clicking a pane or its header. Close a split pane with `[×]` on the frame border, the `×` on that pane's header, or **Close Split Terminal** from F9; the last terminal standing in a session cannot be closed.
 
 Alt+Up and Alt+Down reorder sessions in the list. **Sort Sessions by Name** sorts the list case-insensitively on demand; manual reordering still works afterward. Either change renumbers the Ctrl+Option session chords. Shift+PageUp and Shift+PageDown scroll terminal history; Shift+Home goes to the top and Shift+End returns to the prompt. The mouse wheel scrolls shell history or is passed to a full-screen program.
 
 Ctrl+C is passed to the running program to interrupt it. Child terminals start with default, unblocked signals rather than inheriting the host's ignored interrupts. If a program still will not exit, choose **Force stop terminal** from F9; this kills the shell and foreground job, discards their terminal output, and keeps the saved session. Unsaved work may be lost. Press Enter or choose **Start the session** to restart it.
 
-Escape cancels the **Open Folder** dialog without creating a session.
+The **New session** and **Edit session** dialogs include a **Browse** button to pick a folder visually, and automatically normalize pasted paths containing quotes or shell escapes. The folder browser also includes a **Goto** prompt to jump straight to a typed or pasted path. Escape cancels the **Open Folder** dialog without creating a session.
 
-A session you are not viewing shows ● after new output and ! when it signals attention (`BEL`, `OSC 777;notify`, or `OSC 9`, ignoring ConEmu `9;4` progress and `9;9` CWD sequences). Unfocused attention signals also forward a rate-limited bell to the host terminal so native Dock bounce or taskbar flash works without OS dependencies. Press **Ctrl+Option+N** (or choose **Next waiting session** from F9) to cycle through flagged sessions and clear each one on focus. Sessions are restored from `~/.config/my-tui/state.json` but are not started automatically; select one and press Enter. A session entry in `state.json` may define an optional `"resumeCommand"` string: focusing that dormant session shows `[Enter] Resume: <resumeCommand>  [n] Fresh shell`, letting you press Enter to run `resumeCommand` or `n`/`Esc` to start its regular command instead. Templates are stored in `~/.config/my-tui/templates.json`.
+Sessions executing a foreground command show a static filled circle (`●`) in the session list. A session you are not viewing shows `●` after new output and `!` when it signals attention (`BEL`, `OSC 777;notify`, or `OSC 9`, ignoring ConEmu `9;4` progress and `9;9` CWD sequences). Unfocused attention signals also forward a rate-limited bell to the host terminal so native Dock bounce or taskbar flash works without OS dependencies. Press **Ctrl+Option+N** (or choose **Next waiting session** from F9) to cycle through flagged sessions and clear each one on focus. Sessions are restored from `~/.config/my-tui/state.json` but are not started automatically; select one and press Enter. A session entry in `state.json` may define an optional `"resumeCommand"` string: focusing that dormant session shows `[Enter] Resume: <resumeCommand>  [n] Fresh shell`, letting you press Enter to run `resumeCommand` or `n`/`Esc` to start its regular command instead. Templates are stored in `~/.config/my-tui/templates.json`.
 
 Open the command palette with F9 and choose **Duplicate session** to immediately start a fresh terminal using the selected session’s folder, command, arguments, and environment. The copy is named `<original>-2`, then `-3`, and so on, skipping names already in use. The original session keeps running unchanged.
 

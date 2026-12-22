@@ -37,21 +37,21 @@
         <div class="panes">
           <article class="pane">
             <h3>Session list</h3>
-            <p>Each session is a command you choose, usually your shell. The list is restored from <code>~/.config/<wbr><span class="keep">my-tui</span>/<wbr>state.json</code>. Nothing starts until you press Enter.</p>
+            <p>Each session is a command you choose, usually your shell, with a built-in folder browser and Goto jump for pasted paths. Sessions flag attention and busy state with calm indicators (jump to the next waiting session with <code>Ctrl+Option+N</code>), and the list is restored from <code>~/.config/<wbr><span class="keep">my-tui</span>/<wbr>state.json</code> with optional resume prompts. Nothing starts until you press Enter.</p>
           </article>
           <div class="pane pane-work">
             <article>
               <h3>Terminal</h3>
-              <p>The focused session has a live terminal. Sessions you are not looking at keep running.</p>
+              <p>Live terminals on macOS, Linux, and Windows (ConPTY). Split any terminal side-by-side with <code>[◫]</code> or F9 into a fresh shell in the same folder, drag the divider to resize, move between panes with <code>Ctrl+Shift+Left/Right</code>, and close splits with <code>[×]</code>. Sessions you are not looking at keep running.</p>
             </article>
             <article>
               <h3>Files</h3>
-              <p>A tree of the working directory for that session.</p>
+              <p>A tree of the working directory for that session, with file actions, system reveal, and script execution straight into Preview.</p>
             </article>
           </div>
           <article class="pane">
             <h3>Preview</h3>
-            <p>The file you select, in a panel beside the terminal. It stays open while you use the terminal.</p>
+            <p>Markdown and plain-text previews in a resizable panel beside the terminal. External file edits refresh automatically while keeping your scroll position, and it stays open while you use the terminal.</p>
           </article>
         </div>
       </section>

@@ -19,6 +19,8 @@ internal enum AppCommand
     Copy,
     Paste,
     NextAttention,
+    PreviousSplit,
+    NextSplit,
 }
 
 /// <summary>
@@ -73,6 +75,10 @@ internal static class AppKeys
     internal const string PasteText = "Ctrl+Shift+V";
 
     internal const string NextAttentionText = "Ctrl+Option+N";
+
+    internal const string PreviousSplitText = "Ctrl+Shift+Left";
+
+    internal const string NextSplitText = "Ctrl+Shift+Right";
 
     /// <summary>
     /// Ctrl+Option+1 through Ctrl+Option+9 select sessions 1 through 9.
@@ -201,6 +207,18 @@ internal static class AppKeys
         if (key == Key.V.WithCtrl.WithShift)
         {
             command = AppCommand.Paste;
+            return true;
+        }
+
+        if (key == Key.CursorLeft.WithCtrl.WithShift)
+        {
+            command = AppCommand.PreviousSplit;
+            return true;
+        }
+
+        if (key == Key.CursorRight.WithCtrl.WithShift)
+        {
+            command = AppCommand.NextSplit;
             return true;
         }
 
