@@ -364,8 +364,7 @@ public class AttentionAndResumeTests
         internal SessionScreen Screen { get; }
         internal string StatePath => Path.Combine(_directory, "state.json");
         internal ListView SessionsList => Screen.Sessions.SubViews.OfType<ListView>().Single();
-        internal Tabs Tabs => Screen.Content.SubViews.OfType<Tabs>().Single();
-        internal CellGridView Grid => Tabs.SubViews.SelectMany(view => view.SubViews).OfType<CellGridView>().Single();
+        internal CellGridView Grid => Screen.Terminal.SubViews.OfType<CellGridView>().Single();
         internal string FooterText => Screen.Sessions.SubViews.OfType<Label>().Single().Text.ToString() ?? "";
 
         internal Label ResumePromptLabel =>

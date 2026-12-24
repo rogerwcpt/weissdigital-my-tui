@@ -66,7 +66,7 @@ public class ScriptCommandTests
         workspace.WaitForStatus("stopped");
         Assert.Contains("live output", workspace.Text.Content);
         Assert.Null(workspace.Grid.Session);
-        Assert.Equal("Terminal", workspace.Tabs.Value!.Title);
+        Assert.True(workspace.Screen.Terminal.Visible);
     }
 
     private sealed class TestWorkspace : IDisposable
@@ -90,14 +90,13 @@ public class ScriptCommandTests
 
         internal SessionScreen Screen { get; }
         internal string Marker => Path.Combine(_directory, "ran");
-        internal Tabs Tabs => Screen.Content.SubViews.OfType<Tabs>().Single();
-        internal FrameView Preview => Screen.Content.SubViews.OfType<FrameView>().Single();
+        internal FrameView Preview => Screen.Preview;
         internal PreviewTextView Text => Preview.SubViews.OfType<PreviewTextView>().Single();
-        internal CellGridView Grid => Tabs.SubViews.SelectMany(view => view.SubViews).OfType<CellGridView>().Single();
+        internal CellGridView Grid => Screen.Terminal.SubViews.OfType<CellGridView>().Single();
 
         internal void Select(string name)
         {
-            TreeView<FileNode> tree = Tabs.SubViews.SelectMany(view => view.SubViews).OfType<TreeView<FileNode>>().Single();
+            TreeView<FileNode> tree = Screen.Files.SubViews.OfType<TreeView<FileNode>>().Single();
             tree.GoTo(Workspace.Children(_directory, _directory).Single(node => node.Name == name));
         }
 

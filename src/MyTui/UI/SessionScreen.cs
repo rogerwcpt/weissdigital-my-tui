@@ -13,7 +13,8 @@ using Terminal.Gui.Views;
 namespace MyTui.UI;
 
 /// <summary>
-/// Session list, Terminal and Files tabs, and a preview panel on the right. One grid is drawn.
+/// Session list, Terminal pane(s), dedicated Files panel, and a preview panel on the right.
+/// Inside Content, panels always appear in order: Terminal(s), Files, Preview.
 /// Other processes keep their PTY.
 /// </summary>
 internal sealed class SessionScreen : IDisposable
@@ -29,17 +30,18 @@ internal sealed class SessionScreen : IDisposable
     private readonly FileTree _tree;
     private readonly Label _filesNote;
     private readonly View _terminal;
-    private readonly View _files;
+    private readonly FrameView _files;
     private readonly FrameView _preview;
-    private readonly View[] _panes;
     private readonly PanelCaption _sessionsCaption;
     private readonly PanelCaption _contentCaption;
+    private readonly PanelCaption _filesCaption;
     private readonly PanelCaption _previewCaption;
     private readonly SessionSplitter _sessionSplitter;
     private int _sessionsWidth = SessionSplitter.DefaultWidth;
+    private readonly FilesSplitter _filesSplitter;
+    private int? _filesWidth;
     private readonly PreviewSplitter _previewSplitter;
     private int? _previewWidth;
-    private readonly Tabs _tabs;
     private readonly PreviewMarkdown _markdown;
     private readonly PreviewTextView _text;
     private readonly Label _note;
@@ -58,9 +60,11 @@ internal sealed class SessionScreen : IDisposable
     private string _root = "";
     private object? _timeout;
     private int _blinkPhase = -1;
+    private bool _filesOpen;
     private bool _previewOpen;
     private bool _sessionsHidden;
     private bool _contentHidden;
+    private bool _terminalHidden;
     private MaximizedPanel _maximized;
     private bool _updating;
     private bool _layingOutPanes;
@@ -246,7 +250,7 @@ internal sealed class SessionScreen : IDisposable
                 && !string.Equals(previous, session.SelectedPath, StringComparison.Ordinal))
             {
                 _previewOpen = true;
-                if (_maximized == MaximizedPanel.Content)
+                if (_maximized is MaximizedPanel.Content or MaximizedPanel.Files)
                 {
                     _maximized = MaximizedPanel.None;
                 }
@@ -302,8 +306,25 @@ internal sealed class SessionScreen : IDisposable
             Visible = false,
             Text = "Empty directory.",
         };
-        _terminal = new View { Title = "Terminal", CanFocus = true };
-        _files = new View { Title = "Files", CanFocus = true };
+        _terminal = new View
+        {
+            Title = "Terminal",
+            X = 0,
+            Y = 0,
+            Width = Dim.Fill(),
+            Height = Dim.Fill(),
+            CanFocus = true,
+        };
+        _files = new FrameView
+        {
+            Title = "Files",
+            X = 0,
+            Y = 0,
+            Width = 0,
+            Height = Dim.Fill(),
+            Visible = false,
+            CanFocus = true,
+        };
         _preview = new FrameView
         {
             Title = "Preview",
@@ -326,17 +347,6 @@ internal sealed class SessionScreen : IDisposable
         Wire(_preview);
         Wire(_terminal);
         Wire(_files);
-        _panes = [_terminal, _files];
-        _tabs = new Tabs
-        {
-            X = 0,
-            Y = 0,
-            Width = Dim.Fill(),
-            Height = Dim.Fill(),
-        };
-        _tabs.Add(_terminal, _files);
-        _tabs.ValueChanged += (_, args) => OnTabChanged(args.NewValue);
-        Wire(_tabs);
         _list = new SessionList(this)
         {
             X = 0,
@@ -387,14 +397,16 @@ internal sealed class SessionScreen : IDisposable
             Width = Dim.Fill(),
             Height = Dim.Fill(),
         };
-        Content.Add(_tabs, _preview);
+        Content.Add(_terminal, _files, _preview);
         Content.ClearingViewport += (_, _) => RepaintGrids();
         _sessionsCaption = PanelCaption.Attach(Sessions, () => ToggleMaximize(MaximizedPanel.Sessions), ToggleSessions);
         BorderGlyph.Place(Sessions, '+', atEnd: true, NewSession, boxed: true);
         _contentCaption = PanelCaption.Attach(Content, () => ToggleMaximize(MaximizedPanel.Content), MinimizeContent);
         _splitControls = TerminalSplitControls.Attach(Content, SplitTerminal, CloseActiveSplit);
+        _filesCaption = PanelCaption.Attach(_files, () => ToggleMaximize(MaximizedPanel.Files), MinimizeFiles);
         _previewCaption = PanelCaption.Attach(_preview, () => ToggleMaximize(MaximizedPanel.Preview), MinimizePreview);
         _sessionSplitter = new SessionSplitter(Sessions, Content, ResizeSessions, CommitSessionsWidth);
+        _filesSplitter = new FilesSplitter(_files, ResizeFiles, CommitFilesWidth);
         _previewSplitter = new PreviewSplitter(_preview, ResizePreview, CommitPreviewWidth);
         ApplyLayout();
     }
@@ -418,6 +430,12 @@ internal sealed class SessionScreen : IDisposable
 
     internal FrameView Content { get; }
 
+    internal View Terminal => _terminal;
+
+    internal FrameView Files => _files;
+
+    internal FrameView Preview => _preview;
+
     internal void Start(string? statePath = null)
     {
         if (_timeout is not null)
@@ -430,6 +448,12 @@ internal sealed class SessionScreen : IDisposable
         if (_manager.SessionsWidth is int width)
         {
             _sessionsWidth = width;
+            customWidth = true;
+        }
+
+        if (_manager.FilesWidth is int filesWidth)
+        {
+            _filesWidth = filesWidth;
             customWidth = true;
         }
 
@@ -490,10 +514,10 @@ internal sealed class SessionScreen : IDisposable
                 ToggleSessions();
                 break;
             case AppCommand.Terminal:
-                ToggleTab(SessionTab.Terminal);
+                ToggleTerminal();
                 break;
             case AppCommand.Files:
-                ToggleTab(SessionTab.Files);
+                ToggleFiles();
                 break;
             case AppCommand.Preview:
                 TogglePreview();
@@ -509,7 +533,7 @@ internal sealed class SessionScreen : IDisposable
                 {
                     DuplicateSession();
                 }
-                else if (FilesActive && _files.HasFocus)
+                else if (FilesActive && FilesHasFocus())
                 {
                     PlaceSelected(move: false);
                 }
@@ -520,7 +544,7 @@ internal sealed class SessionScreen : IDisposable
 
                 break;
             case AppCommand.Move:
-                if (inTerminal || !FilesActive || !_files.HasFocus)
+                if (inTerminal || !FilesActive || !FilesHasFocus())
                 {
                     return false;
                 }
@@ -529,7 +553,7 @@ internal sealed class SessionScreen : IDisposable
                 break;
             case AppCommand.CreateFolder:
                 // F7 makes a folder only while Files has focus, as in Norton Commander.
-                if (inTerminal || !FilesActive || !_files.HasFocus)
+                if (inTerminal || !FilesActive || !FilesHasFocus())
                 {
                     return false;
                 }
@@ -547,7 +571,7 @@ internal sealed class SessionScreen : IDisposable
                 {
                     CloseSelected();
                 }
-                else if (FilesActive && _files.HasFocus)
+                else if (FilesActive && FilesHasFocus())
                 {
                     DeleteSelectedFile();
                 }
@@ -1057,6 +1081,7 @@ internal sealed class SessionScreen : IDisposable
         }
 
         _sessionSplitter.Dispose();
+        _filesSplitter.Dispose();
         _previewSplitter.Dispose();
         if (_app.Mouse is { } mouse)
         {
@@ -1303,10 +1328,10 @@ internal sealed class SessionScreen : IDisposable
                 ToggleContent();
                 break;
             case "toggle-terminal":
-                ToggleTab(SessionTab.Terminal);
+                ToggleTerminal();
                 break;
             case "toggle-files":
-                ToggleTab(SessionTab.Files);
+                ToggleFiles();
                 break;
             case "copy-file":
                 PlaceSelected(move: false);
@@ -1318,10 +1343,10 @@ internal sealed class SessionScreen : IDisposable
                 RestoreLayout();
                 break;
             case "terminal":
-                ShowTab(SessionTab.Terminal);
+                ShowTerminal();
                 break;
             case "files":
-                ShowTab(SessionTab.Files);
+                ShowFiles();
                 break;
             case "split-terminal":
                 SplitTerminal();
@@ -1510,8 +1535,11 @@ internal sealed class SessionScreen : IDisposable
         }
     }
 
+    private bool FilesHasFocus() =>
+        _files.HasFocus || _tree.HasFocus;
+
     private bool FilesActive =>
-        _manager?.Focused?.Tab == SessionTab.Files && Content.Visible && _tabs.Visible;
+        Content.Visible && _files.Visible && (FilesHasFocus() || PreviewHasFocus());
 
     private void OpenSelectedFile()
     {
@@ -1544,14 +1572,29 @@ internal sealed class SessionScreen : IDisposable
         }
 
         bool listHadFocus = _list.HasFocus;
+        bool filesHadFocus = FilesHasFocus();
+        bool previewHadFocus = PreviewHasFocus();
         if (_list.SelectedItem != index)
         {
             _list.SelectedItem = index;
         }
 
-        // The list keeps focus when the chord is pressed there. From a terminal or Files,
-        // land in that session's own pane, including when its tab is Files.
-        if (!listHadFocus)
+        // The list keeps focus when the chord is pressed there. From Files, Preview, or
+        // Terminal, keep focus in that visible panel for the newly selected session.
+        if (listHadFocus)
+        {
+            return;
+        }
+
+        if (filesHadFocus && _files.Visible)
+        {
+            FocusFiles();
+        }
+        else if (previewHadFocus && _preview.Visible)
+        {
+            FocusPreview();
+        }
+        else
         {
             FocusPane();
         }
@@ -1615,7 +1658,7 @@ internal sealed class SessionScreen : IDisposable
             session.SelectedPath = WorkspaceFiles.CreateDirectory(session.Cwd, parent, name);
             session.ShowingScriptOutput = false;
             RefreshFiles();
-            FocusPane();
+            FocusFiles();
             Note("Created " + name);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
@@ -1654,7 +1697,7 @@ internal sealed class SessionScreen : IDisposable
             session.SelectedPath = WorkspaceFiles.Rename(session.Cwd, selected.Path, name);
             session.ShowingScriptOutput = false;
             RefreshFiles();
-            FocusPane();
+            FocusFiles();
             Note("Renamed to " + name);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
@@ -1693,7 +1736,7 @@ internal sealed class SessionScreen : IDisposable
             session.SelectedPath = null;
             session.ShowingScriptOutput = false;
             RefreshFiles();
-            FocusPane();
+            FocusFiles();
             Note("Deleted " + selected.Name);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
@@ -1741,7 +1784,7 @@ internal sealed class SessionScreen : IDisposable
             session.SelectedPath = target;
             session.ShowingScriptOutput = false;
             RefreshFiles();
-            FocusPane();
+            FocusFiles();
             string where = Path.GetFileName(destination.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
             Note((move ? "Moved into " : "Copied into ") + (string.IsNullOrEmpty(where) ? "the session folder" : where));
         }
@@ -1793,7 +1836,7 @@ internal sealed class SessionScreen : IDisposable
         session.ShowingScriptOutput = true;
         _previewOpen = true;
         _contentHidden = false;
-        if (_maximized is MaximizedPanel.Content or MaximizedPanel.Sessions)
+        if (_maximized is MaximizedPanel.Content or MaximizedPanel.Sessions or MaximizedPanel.Files)
         {
             _maximized = MaximizedPanel.None;
         }
@@ -1915,7 +1958,7 @@ internal sealed class SessionScreen : IDisposable
     /// <summary>
     /// Enter, a double-click in the session list, or the palette. A stopped session starts
     /// (using <see cref="Session.ResumeCommand"/> when defined and <paramref name="resume"/> is not false).
-    /// A running one only takes focus, on whichever tab it is already showing.
+    /// A running one takes focus in its visible panel.
     /// </summary>
     private void OpenFocused(bool? resume = null)
     {
@@ -1927,21 +1970,22 @@ internal sealed class SessionScreen : IDisposable
         if (!session.ActivePane.IsRunning)
         {
             // The new process is sized from the terminal pane. Reveal it before starting.
-            if (_contentHidden || _maximized is MaximizedPanel.Sessions or MaximizedPanel.Preview || session.Tab != SessionTab.Terminal)
+            if (_contentHidden || _terminalHidden || _maximized is MaximizedPanel.Sessions or MaximizedPanel.Files or MaximizedPanel.Preview)
             {
                 _contentHidden = false;
-                if (_maximized is MaximizedPanel.Sessions or MaximizedPanel.Preview)
+                _terminalHidden = false;
+                if (_maximized is MaximizedPanel.Sessions or MaximizedPanel.Files or MaximizedPanel.Preview)
                 {
                     _maximized = MaximizedPanel.None;
                 }
 
-                _manager.SetTab(session, SessionTab.Terminal);
-                SelectTab(SessionTab.Terminal);
                 ApplyLayout();
                 SyncTerminalPanes();
             }
 
             StartFocused(resume ?? session.HasResumePrompt);
+            FocusTerminal();
+            return;
         }
 
         FocusPane();
@@ -1981,7 +2025,7 @@ internal sealed class SessionScreen : IDisposable
             session.StartPane(pane, columns, rows, resume);
             NoteStarted(session, pane);
             grid.Session = pane.Terminal;
-            grid.Live = session.Tab == SessionTab.Terminal;
+            grid.Live = Content.Visible && _terminal.Visible;
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or PlatformNotSupportedException)
         {
@@ -2026,16 +2070,15 @@ internal sealed class SessionScreen : IDisposable
             return;
         }
 
-        if (_contentHidden || _maximized is MaximizedPanel.Sessions or MaximizedPanel.Preview || session.Tab != SessionTab.Terminal)
+        if (_contentHidden || _terminalHidden || _maximized is MaximizedPanel.Sessions or MaximizedPanel.Files or MaximizedPanel.Preview)
         {
             _contentHidden = false;
-            if (_maximized is MaximizedPanel.Sessions or MaximizedPanel.Preview)
+            _terminalHidden = false;
+            if (_maximized is MaximizedPanel.Sessions or MaximizedPanel.Files or MaximizedPanel.Preview)
             {
                 _maximized = MaximizedPanel.None;
             }
 
-            _manager.SetTab(session, SessionTab.Terminal);
-            SelectTab(SessionTab.Terminal);
             ApplyLayout();
         }
 
@@ -2073,7 +2116,7 @@ internal sealed class SessionScreen : IDisposable
             session.StartPane(newPane, columns, rows);
             NoteStarted(session, newPane);
             grid.Session = newPane.Terminal;
-            grid.Live = session.Tab == SessionTab.Terminal;
+            grid.Live = Content.Visible && _terminal.Visible;
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or PlatformNotSupportedException)
         {
@@ -2084,7 +2127,7 @@ internal sealed class SessionScreen : IDisposable
         SyncLabel(_manager.FocusedIndex);
         UpdateStatus();
         ResizeActive();
-        FocusPane();
+        FocusTerminal();
     }
 
     internal void CloseActiveSplit()
@@ -2104,9 +2147,9 @@ internal sealed class SessionScreen : IDisposable
             return;
         }
 
-        if (_contentHidden || _maximized is MaximizedPanel.Sessions or MaximizedPanel.Preview || session.Tab != SessionTab.Terminal)
+        if (_contentHidden || _terminalHidden || _maximized is MaximizedPanel.Sessions or MaximizedPanel.Files or MaximizedPanel.Preview)
         {
-            ShowTab(SessionTab.Terminal);
+            ShowTerminal();
         }
 
         int count = session.Panes.Count;
@@ -2147,7 +2190,7 @@ internal sealed class SessionScreen : IDisposable
         SyncLabel(_manager.FocusedIndex);
         UpdateStatus();
         ResizeActive();
-        FocusPane();
+        FocusTerminal();
     }
 
     private void ShowSession(int index)
@@ -2171,11 +2214,16 @@ internal sealed class SessionScreen : IDisposable
             ApplyLayout();
             _manager.SetTab(session, SessionTab.Terminal);
         }
+        else if (session.Tab == SessionTab.Files)
+        {
+            _filesOpen = true;
+            ApplyLayout();
+            _manager.SetTab(session, SessionTab.Terminal);
+        }
 
         SyncTerminalPanes();
         UpdateResumePrompt();
         RefreshWindowTitle();
-        SelectTab(session.Tab);
         RefreshFiles();
 
         ResizeActive();
@@ -2191,78 +2239,125 @@ internal sealed class SessionScreen : IDisposable
         }
     }
 
-    private void SelectTab(SessionTab tab)
-    {
-        if (tab == SessionTab.Preview)
-        {
-            tab = SessionTab.Terminal;
-        }
-
-        _updating = true;
-        _tabs.Value = _panes[(int)tab];
-        _updating = false;
-        UpdateSplitControls();
-        if (tab == SessionTab.Terminal)
-        {
-            RepaintGrids();
-        }
-    }
-
-    private void OnTabChanged(View? view)
-    {
-        if (_updating || _manager?.Focused is not Session session || view is null)
-        {
-            return;
-        }
-
-        int index = Array.IndexOf(_panes, view);
-        if (index < 0)
-        {
-            return;
-        }
-
-        var tab = (SessionTab)index;
-        _manager.SetTab(session, tab);
-        SetGridsLive(tab == SessionTab.Terminal);
-        UpdateSplitControls();
-        if (tab == SessionTab.Files)
-        {
-            RefreshFiles();
-        }
-        else
-        {
-            RepaintGrids();
-        }
-
-        FocusPane();
-        ResizeActive();
-    }
+    private WorkspaceLayout CurrentLayout() =>
+        WorkspaceLayout.Compute(_sessionsHidden, _contentHidden, _terminalHidden, _filesOpen, _previewOpen, _maximized);
 
     private void TogglePreview()
     {
         bool previewFocused = PreviewHasFocus();
-        _previewOpen = !_previewOpen;
-        if (!_previewOpen && _maximized == MaximizedPanel.Preview)
+        WorkspaceLayout layout = CurrentLayout();
+        if (layout.PreviewVisible)
         {
-            _maximized = MaximizedPanel.None;
+            _previewOpen = false;
+            if (_maximized == MaximizedPanel.Preview)
+            {
+                _maximized = MaximizedPanel.None;
+            }
+
+            if (_terminalHidden && !_filesOpen)
+            {
+                _sessionsHidden = false;
+            }
+
+            ApplyLayout();
+            if (previewFocused || !Content.Visible)
+            {
+                FocusPane();
+            }
+
+            ResizeActive();
+            return;
         }
 
-        if (_previewOpen && _maximized != MaximizedPanel.None)
-        {
-            _maximized = MaximizedPanel.None;
-        }
-
+        _previewOpen = true;
         _contentHidden = false;
-        ApplyLayout();
-        if (_previewOpen)
+        if (_maximized != MaximizedPanel.None)
         {
-            FocusPreview();
-        }
-        else if (previewFocused)
-        {
-            FocusPane();
+            _maximized = MaximizedPanel.None;
         }
 
+        ApplyLayout();
+        FocusPreview();
+        ResizeActive();
+    }
+
+    private void ToggleFiles()
+    {
+        bool filesFocused = FilesHasFocus();
+        WorkspaceLayout layout = CurrentLayout();
+        if (layout.FilesVisible)
+        {
+            _filesOpen = false;
+            if (_maximized == MaximizedPanel.Files)
+            {
+                _maximized = MaximizedPanel.None;
+            }
+
+            if (_terminalHidden && !_previewOpen)
+            {
+                _sessionsHidden = false;
+            }
+
+            ApplyLayout();
+            if (filesFocused || !Content.Visible)
+            {
+                FocusPane();
+            }
+
+            ResizeActive();
+            return;
+        }
+
+        _filesOpen = true;
+        _contentHidden = false;
+        if (_maximized != MaximizedPanel.None)
+        {
+            _maximized = MaximizedPanel.None;
+        }
+
+        ApplyLayout();
+        RefreshFiles();
+        FocusFiles();
+        ResizeActive();
+    }
+
+    private void ToggleTerminal()
+    {
+        bool terminalFocused = AnyGridHasFocus() || _terminal.HasFocus;
+        WorkspaceLayout layout = CurrentLayout();
+        if (layout.TerminalVisible)
+        {
+            _terminalHidden = true;
+            if (_maximized == MaximizedPanel.Content)
+            {
+                _maximized = MaximizedPanel.None;
+            }
+
+            if (!_filesOpen && !_previewOpen)
+            {
+                _sessionsHidden = false;
+            }
+
+            ApplyLayout();
+            if (terminalFocused || !Content.Visible)
+            {
+                FocusPane();
+            }
+
+            ResizeActive();
+            return;
+        }
+
+        _terminalHidden = false;
+        _contentHidden = false;
+        if (_maximized != MaximizedPanel.None)
+        {
+            _maximized = MaximizedPanel.None;
+        }
+
+        ApplyLayout();
+        RepaintGrids();
+        FocusTerminal();
         ResizeActive();
     }
 
@@ -2270,10 +2365,14 @@ internal sealed class SessionScreen : IDisposable
     {
         _sessionsHidden = false;
         _contentHidden = false;
+        _terminalHidden = false;
+        _filesOpen = false;
         _previewOpen = false;
         _maximized = MaximizedPanel.None;
         _sessionsWidth = SessionSplitter.DefaultWidth;
         _manager?.SetSessionsWidth(null);
+        _filesWidth = null;
+        _manager?.SetFilesWidth(null);
         _previewWidth = null;
         _manager?.SetPreviewWidth(null);
         _manager?.Focused?.ResetPaneWeights();
@@ -2292,22 +2391,10 @@ internal sealed class SessionScreen : IDisposable
         }
     }
 
-    private void ToggleTab(SessionTab tab)
-    {
-        WorkspaceLayout layout = WorkspaceLayout.Compute(_sessionsHidden, _contentHidden, _previewOpen, _maximized);
-        if (layout.TabsVisible && _manager?.Focused?.Tab == tab)
-        {
-            MinimizeContent();
-            return;
-        }
-
-        ShowTab(tab);
-    }
-
     private void ToggleContent()
     {
-        WorkspaceLayout layout = WorkspaceLayout.Compute(_sessionsHidden, _contentHidden, _previewOpen, _maximized);
-        if (layout.TabsVisible)
+        WorkspaceLayout layout = CurrentLayout();
+        if (layout.TerminalVisible || (layout.ContentVisible && _maximized == MaximizedPanel.None))
         {
             MinimizeContent();
             return;
@@ -2315,6 +2402,11 @@ internal sealed class SessionScreen : IDisposable
 
         _contentHidden = false;
         _maximized = MaximizedPanel.None;
+        if (_terminalHidden && !_filesOpen && !_previewOpen)
+        {
+            _terminalHidden = false;
+        }
+
         ApplyLayout();
         FocusPane();
     }
@@ -2325,58 +2417,66 @@ internal sealed class SessionScreen : IDisposable
     /// </summary>
     private void RefreshTerminal()
     {
-        WorkspaceLayout layout = WorkspaceLayout.Compute(_sessionsHidden, _contentHidden, _previewOpen, _maximized);
-        if (layout.TabsVisible && _manager?.Focused?.Tab == SessionTab.Terminal)
+        WorkspaceLayout layout = CurrentLayout();
+        if (layout.TerminalVisible)
         {
             RepaintGrids();
             return;
         }
 
-        ShowTab(SessionTab.Terminal);
+        ShowTerminal();
     }
 
-    private void ShowTab(SessionTab tab)
+    private void ShowTerminal()
     {
         if (_maximized is MaximizedPanel.Sessions or MaximizedPanel.Preview)
         {
             RestoreLayout();
         }
+        else if (_maximized == MaximizedPanel.Files)
+        {
+            _maximized = MaximizedPanel.None;
+        }
 
         _contentHidden = false;
+        _terminalHidden = false;
         ApplyLayout();
-        if (_manager?.Focused is Session session)
+        RepaintGrids();
+        FocusTerminal();
+        ResizeActive();
+    }
+
+    private void ShowFiles()
+    {
+        if (_maximized is MaximizedPanel.Sessions or MaximizedPanel.Preview)
         {
-            _manager.SetTab(session, tab);
-            SetGridsLive(tab == SessionTab.Terminal);
-            if (tab == SessionTab.Files)
-            {
-                RefreshFiles();
-            }
+            RestoreLayout();
+        }
+        else if (_maximized == MaximizedPanel.Content)
+        {
+            _maximized = MaximizedPanel.None;
         }
 
-        SelectTab(tab);
-        // Focusing Files may select its first row. That is not a user request to
-        // open Preview, especially just after restoring the default layout.
-        _updating = true;
-        try
-        {
-            FocusPane();
-        }
-        finally
-        {
-            _updating = false;
-        }
-
+        _contentHidden = false;
+        _filesOpen = true;
+        ApplyLayout();
+        RefreshFiles();
+        FocusFiles();
         ResizeActive();
     }
 
     private void ToggleSessions()
     {
-        WorkspaceLayout layout = WorkspaceLayout.Compute(_sessionsHidden, _contentHidden, _previewOpen, _maximized);
+        WorkspaceLayout layout = CurrentLayout();
         if (layout.SessionsVisible)
         {
             _sessionsHidden = true;
             _contentHidden = false;
+            if (_terminalHidden && !_filesOpen && !_previewOpen)
+            {
+                _terminalHidden = false;
+            }
+
             if (_maximized == MaximizedPanel.Sessions)
             {
                 _maximized = MaximizedPanel.None;
@@ -2392,7 +2492,7 @@ internal sealed class SessionScreen : IDisposable
         }
 
         _sessionsHidden = false;
-        if (_maximized is MaximizedPanel.Content or MaximizedPanel.Preview)
+        if (_maximized is MaximizedPanel.Content or MaximizedPanel.Files or MaximizedPanel.Preview)
         {
             _maximized = MaximizedPanel.None;
         }
@@ -2405,13 +2505,36 @@ internal sealed class SessionScreen : IDisposable
     {
         _contentHidden = true;
         _sessionsHidden = false;
-        if (_maximized is MaximizedPanel.Content or MaximizedPanel.Preview)
+        if (_maximized is MaximizedPanel.Content or MaximizedPanel.Files or MaximizedPanel.Preview)
         {
             _maximized = MaximizedPanel.None;
         }
 
         ApplyLayout();
         _list.SetFocus();
+    }
+
+    private void MinimizeFiles()
+    {
+        bool filesFocused = FilesHasFocus();
+        _filesOpen = false;
+        if (_maximized == MaximizedPanel.Files)
+        {
+            _maximized = MaximizedPanel.None;
+        }
+
+        if (_terminalHidden && !_previewOpen)
+        {
+            _sessionsHidden = false;
+        }
+
+        ApplyLayout();
+        if (filesFocused || !Content.Visible)
+        {
+            FocusPane();
+        }
+
+        ResizeActive();
     }
 
     private void MinimizePreview()
@@ -2423,11 +2546,18 @@ internal sealed class SessionScreen : IDisposable
             _maximized = MaximizedPanel.None;
         }
 
+        if (_terminalHidden && !_filesOpen)
+        {
+            _sessionsHidden = false;
+        }
+
         ApplyLayout();
-        if (previewFocused)
+        if (previewFocused || !Content.Visible)
         {
             FocusPane();
         }
+
+        ResizeActive();
     }
 
     private void ToggleMaximize(MaximizedPanel panel)
@@ -2446,6 +2576,11 @@ internal sealed class SessionScreen : IDisposable
                     break;
                 case MaximizedPanel.Content:
                     _contentHidden = false;
+                    _terminalHidden = false;
+                    break;
+                case MaximizedPanel.Files:
+                    _filesOpen = true;
+                    _contentHidden = false;
                     break;
                 case MaximizedPanel.Preview:
                     _previewOpen = true;
@@ -2459,6 +2594,17 @@ internal sealed class SessionScreen : IDisposable
         {
             case MaximizedPanel.Sessions:
                 _list.SetFocus();
+                break;
+            case MaximizedPanel.Files:
+                if (_files.Visible)
+                {
+                    FocusFiles();
+                }
+                else
+                {
+                    FocusPane();
+                }
+
                 break;
             case MaximizedPanel.Preview:
                 if (_preview.Visible)
@@ -2487,6 +2633,11 @@ internal sealed class SessionScreen : IDisposable
         if (PreviewHasFocus())
         {
             return MaximizedPanel.Preview;
+        }
+
+        if (FilesHasFocus())
+        {
+            return MaximizedPanel.Files;
         }
 
         return MaximizedPanel.Content;
@@ -2521,6 +2672,49 @@ internal sealed class SessionScreen : IDisposable
         }
     }
 
+    private void ResizeFiles(int width)
+    {
+        if (_modal || _disposed)
+        {
+            return;
+        }
+
+        int available = Content.Viewport.Width > 0 ? Content.Viewport.Width : 80;
+        WorkspaceLayout layout = CurrentLayout();
+        if (layout.PreviewVisible)
+        {
+            int currentPreview = ContentWidths.Compute(layout, available, _filesWidth, _previewWidth).Preview;
+            int minTerminal = Math.Min(FilesSplitter.MinimumTerminalWidth, (available + 2) / 3);
+            int minFiles = Math.Min(FilesSplitter.MinimumFilesWidth, (available - minTerminal + 1) / 2);
+            int maxFiles = Math.Max(minFiles, available - minTerminal - currentPreview);
+            _filesWidth = Math.Clamp(width, minFiles, maxFiles);
+        }
+        else
+        {
+            _filesWidth = FilesSplitter.ClampWidth(width, available);
+        }
+
+        ApplyLayout();
+        RepaintGrids();
+    }
+
+    private void CommitFilesWidth()
+    {
+        if (_manager is null)
+        {
+            return;
+        }
+
+        try
+        {
+            int? width = _filesWidth == FilesSplitter.DefaultWidth ? null : _filesWidth;
+            _manager.SetFilesWidth(width);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
     private void ResizePreview(int width)
     {
         if (_modal || _disposed)
@@ -2528,8 +2722,21 @@ internal sealed class SessionScreen : IDisposable
             return;
         }
 
-        int available = Content.Viewport.Width;
-        _previewWidth = PreviewSplitter.ClampWidth(width, available > 0 ? available : 80);
+        int available = Content.Viewport.Width > 0 ? Content.Viewport.Width : 80;
+        WorkspaceLayout layout = CurrentLayout();
+        if (layout.TerminalVisible && layout.FilesVisible)
+        {
+            int minTerminal = Math.Min(FilesSplitter.MinimumTerminalWidth, (available + 2) / 3);
+            int minFiles = Math.Min(FilesSplitter.MinimumFilesWidth, (available - minTerminal + 1) / 2);
+            int minPreview = Math.Min(PreviewSplitter.MinimumPreviewWidth, Math.Max(0, available - minTerminal - minFiles));
+            int maxPreview = Math.Max(minPreview, available - minTerminal - minFiles);
+            _previewWidth = Math.Clamp(width, minPreview, maxPreview);
+        }
+        else
+        {
+            _previewWidth = PreviewSplitter.ClampWidth(width, available);
+        }
+
         ApplyLayout();
         RepaintGrids();
     }
@@ -2552,9 +2759,11 @@ internal sealed class SessionScreen : IDisposable
 
     private void ApplyLayout()
     {
-        WorkspaceLayout layout = WorkspaceLayout.Compute(_sessionsHidden, _contentHidden, _previewOpen, _maximized);
+        WorkspaceLayout layout = CurrentLayout();
         _sessionSplitter.Active = layout.SessionsVisible && layout.ContentVisible;
-        _previewSplitter.Active = layout.TabsVisible && layout.PreviewVisible;
+        _filesSplitter.Active = layout.TerminalVisible && layout.FilesVisible;
+        _previewSplitter.Active = (layout.TerminalVisible || layout.FilesVisible) && layout.PreviewVisible;
+
         Sessions.Visible = layout.SessionsVisible;
         Sessions.X = 0;
         Sessions.Y = 0;
@@ -2569,14 +2778,46 @@ internal sealed class SessionScreen : IDisposable
         Content.Width = layout.ContentVisible ? Dim.Fill() : 0;
         Content.Height = Dim.Fill();
 
-        _tabs.Visible = layout.TabsVisible;
-        _tabs.X = 0;
-        _tabs.Y = 0;
-        _tabs.Height = Dim.Fill();
+        _terminal.Visible = layout.TerminalVisible;
+        if (layout.TerminalVisible)
+        {
+            _terminal.X = 0;
+            _terminal.Y = 0;
+            _terminal.Width = !layout.FilesVisible && !layout.PreviewVisible
+                ? Dim.Fill()
+                : Dim.Func(_ => ContentWidths.Compute(layout, Content.Viewport.Width, _filesWidth, _previewWidth).Terminal);
+            _terminal.Height = Dim.Fill();
+        }
+        else
+        {
+            _terminal.Width = 0;
+        }
 
+        _files.Visible = layout.FilesVisible;
+        if (layout.FilesFill)
+        {
+            _files.X = 0;
+            _files.Y = 0;
+            _files.Width = Dim.Fill();
+            _files.Height = Dim.Fill();
+        }
+        else if (layout.FilesVisible)
+        {
+            _files.X = layout.TerminalVisible ? Pos.Right(_terminal) : 0;
+            _files.Y = 0;
+            _files.Width = layout.PreviewVisible
+                ? Dim.Func(_ => ContentWidths.Compute(layout, Content.Viewport.Width, _filesWidth, _previewWidth).Files)
+                : Dim.Fill();
+            _files.Height = Dim.Fill();
+        }
+        else
+        {
+            _files.Width = 0;
+        }
+
+        _preview.Visible = layout.PreviewVisible;
         if (layout.PreviewFill)
         {
-            _preview.Visible = true;
             _preview.X = 0;
             _preview.Y = 0;
             _preview.Width = Dim.Fill();
@@ -2584,23 +2825,21 @@ internal sealed class SessionScreen : IDisposable
         }
         else if (layout.PreviewVisible)
         {
-            _tabs.Width = Dim.Func(_ => PreviewSplitter.TabsWidth(_previewWidth, Content.Viewport.Width));
-            _preview.Visible = true;
-            _preview.X = Pos.Right(_tabs);
+            _preview.X = layout.FilesVisible ? Pos.Right(_files) : Pos.Right(_terminal);
             _preview.Y = 0;
             _preview.Width = Dim.Fill();
             _preview.Height = Dim.Fill();
         }
         else
         {
-            _preview.Visible = false;
             _preview.Width = 0;
-            _tabs.Width = Dim.Fill();
         }
 
         _sessionsCaption.Maximized = _maximized == MaximizedPanel.Sessions;
         _contentCaption.Maximized = _maximized == MaximizedPanel.Content;
+        _filesCaption.Maximized = _maximized == MaximizedPanel.Files;
         _previewCaption.Maximized = _maximized == MaximizedPanel.Preview;
+        SetGridsLive(layout.TerminalVisible && _manager?.Focused is not null);
         UpdateSplitControls();
 
         if (Sessions.SuperView is { } parent)
@@ -2611,6 +2850,10 @@ internal sealed class SessionScreen : IDisposable
 
         LayoutTerminalPanes();
         ResizeActive();
+        if (layout.TerminalVisible)
+        {
+            RepaintGrids();
+        }
     }
 
     private bool PreviewHasFocus() =>
@@ -2632,29 +2875,68 @@ internal sealed class SessionScreen : IDisposable
         }
     }
 
+    private void FocusFiles()
+    {
+        // Focusing Files may select its first row. That is not a user request to
+        // open Preview, especially just after toggling or restoring the layout.
+        bool updating = _updating;
+        _updating = true;
+        try
+        {
+            if (_tree.Visible)
+            {
+                _tree.SetFocus();
+            }
+            else
+            {
+                _files.SetFocus();
+            }
+        }
+        finally
+        {
+            _updating = updating;
+        }
+    }
+
+    private void FocusTerminal()
+    {
+        CellGridView grid = ActiveGrid();
+        if (grid.Visible)
+        {
+            grid.SetFocus();
+        }
+        else
+        {
+            _terminal.SetFocus();
+        }
+    }
+
     private void FocusPane()
     {
-        switch (_manager?.Focused?.Tab)
+        if (Content.Visible)
         {
-            case SessionTab.Files:
-                if (_tree.Visible)
-                {
-                    _tree.SetFocus();
-                }
-                else
-                {
-                    _files.SetFocus();
-                }
+            if (_terminal.Visible)
+            {
+                FocusTerminal();
+                return;
+            }
 
-                break;
-            default:
-                CellGridView grid = ActiveGrid();
-                if (grid.Visible)
-                {
-                    grid.SetFocus();
-                }
+            if (_files.Visible)
+            {
+                FocusFiles();
+                return;
+            }
 
-                break;
+            if (_preview.Visible)
+            {
+                FocusPreview();
+                return;
+            }
+        }
+
+        if (Sessions.Visible)
+        {
+            _list.SetFocus();
         }
     }
 
@@ -2843,8 +3125,8 @@ internal sealed class SessionScreen : IDisposable
     }
 
     /// <summary>
-    /// The content frame title is the session name. Updating it redraws the Files tab,
-    /// so the busy indicator stays on the session row.
+    /// The content frame title is the session name. Keep the busy indicator on the session row
+    /// so border title changes do not redraw the session panels on every tick.
     /// </summary>
     private void RefreshWindowTitle()
     {
@@ -3048,7 +3330,7 @@ internal sealed class SessionScreen : IDisposable
         }
 
         _hint.Visible = false;
-        bool live = session.Tab == SessionTab.Terminal;
+        bool live = Content.Visible && _terminal.Visible;
         for (int i = 0; i < targetCount; i++)
         {
             _paneGrids[i].Visible = true;
@@ -3087,8 +3369,7 @@ internal sealed class SessionScreen : IDisposable
         Session? session = _manager?.Focused;
         bool show = session is not null
             && Content.Visible
-            && _tabs.Visible
-            && session.Tab == SessionTab.Terminal;
+            && _terminal.Visible;
         bool visibilityChanged = _splitControls.Visible != show;
         _splitControls.Visible = show;
         _splitControls.CanClose = session is { IsSplit: true };
@@ -3408,9 +3689,8 @@ internal sealed class SessionScreen : IDisposable
 
         long now = Environment.TickCount64;
         bool showOutput = !_modal
-            && !_contentHidden
-            && _maximized != MaximizedPanel.Sessions
-            && _maximized != MaximizedPanel.Preview;
+            && Content.Visible
+            && _terminal.Visible;
         bool anyDirty = false;
         bool anySynchronized = false;
         if (showOutput)

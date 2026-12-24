@@ -295,19 +295,48 @@ public class TerminalSplitterTests
     }
 
     [Fact]
-    public void SplitControlsHideOnFilesTabAndSplittingFromFilesRevealsTerminal()
+    public void SplitTerminalKeepsFilesAfterLastTerminalPaneAndBeforePreview()
     {
-        using var workspace = new TestWorkspace();
+        using var workspace = new TestWorkspace(width: 140);
         Assert.True(workspace.SplitControls.Visible);
 
         workspace.Run("Show Files");
-        Assert.False(workspace.SplitControls.Visible);
+        Assert.True(workspace.Screen.Terminal.Visible);
+        Assert.True(workspace.Screen.Files.Visible);
+        Assert.True(workspace.SplitControls.Visible);
+        Assert.Equal(workspace.TerminalView.Frame.X + workspace.TerminalView.Frame.Width, workspace.Screen.Files.Frame.X);
+
+        workspace.Run("Toggle Preview Panel");
+        Assert.True(workspace.Screen.Preview.Visible);
+        Assert.Equal(workspace.TerminalView.Frame.X + workspace.TerminalView.Frame.Width, workspace.Screen.Files.Frame.X);
+        Assert.Equal(workspace.Screen.Files.Frame.X + workspace.Screen.Files.Frame.Width, workspace.Screen.Preview.Frame.X);
 
         workspace.Run("Split Terminal");
-        Assert.Equal("Terminal", workspace.Tabs.Value!.Title);
+        Assert.Equal(2, workspace.Grids.Count);
         Assert.True(workspace.SplitControls.Visible);
         Assert.True(workspace.SplitControls.CanClose);
-        Assert.Equal(2, workspace.Grids.Count);
+        Assert.True(workspace.Screen.Files.Visible);
+        Assert.True(workspace.Screen.Preview.Visible);
+
+        // Files stays strictly after the last terminal pane and before Preview.
+        CellGridView lastTerminal = workspace.Grids[^1];
+        Assert.Equal(workspace.TerminalView.Frame.Width, lastTerminal.Frame.X + lastTerminal.Frame.Width);
+        Assert.Equal(workspace.TerminalView.Frame.X + workspace.TerminalView.Frame.Width, workspace.Screen.Files.Frame.X);
+        Assert.Equal(workspace.Screen.Files.Frame.X + workspace.Screen.Files.Frame.Width, workspace.Screen.Preview.Frame.X);
+
+        // Maximizing Files hides split controls; splitting from maximized Files reveals Terminal beside Files.
+        PanelCaption filesCaption = workspace.Screen.Files.Border.GetOrCreateView().SubViews.OfType<PanelCaption>().Single();
+        filesCaption.Activate(0);
+        Assert.False(workspace.SplitControls.Visible);
+        Assert.False(workspace.Screen.Terminal.Visible);
+
+        workspace.Run("Split Terminal");
+        Assert.True(workspace.Screen.Terminal.Visible);
+        Assert.True(workspace.Screen.Files.Visible);
+        Assert.True(workspace.SplitControls.Visible);
+        Assert.Equal(3, workspace.Grids.Count);
+        Assert.Equal(workspace.TerminalView.Frame.X + workspace.TerminalView.Frame.Width, workspace.Screen.Files.Frame.X);
+        Assert.Equal(workspace.Screen.Files.Frame.X + workspace.Screen.Files.Frame.Width, workspace.Screen.Preview.Frame.X);
     }
 
     [UnixFact(Timeout = 15000)]
@@ -362,7 +391,8 @@ public class TerminalSplitterTests
             string? directory = null,
             string command = "/bin/sh",
             IReadOnlyList<string>? args = null,
-            bool secondSession = false)
+            bool secondSession = false,
+            int width = 110)
         {
             _directory = directory ?? Directory.CreateTempSubdirectory("my-tui-split-ui").FullName;
             _deleteDirectory = directory is null;
@@ -376,15 +406,14 @@ public class TerminalSplitterTests
             }
 
             Screen = new SessionScreen(_app);
-            _parent = new View { App = _app, Width = 110, Height = 30, CanFocus = true };
+            _parent = new View { App = _app, Width = width, Height = 30, CanFocus = true };
             _parent.Add(Screen.Sessions, Screen.Content);
             _parent.Layout();
             Screen.Start(statePath);
         }
 
         internal SessionScreen Screen { get; }
-        internal Tabs Tabs => Screen.Content.SubViews.OfType<Tabs>().Single();
-        internal View TerminalView => Tabs.SubViews.Single(view => view.Title == "Terminal");
+        internal View TerminalView => Screen.Terminal;
         internal IReadOnlyList<CellGridView> Grids => TerminalView.SubViews.OfType<CellGridView>().ToList();
         internal IReadOnlyList<TerminalDivider> Dividers => TerminalView.SubViews.OfType<TerminalDivider>().ToList();
         internal IReadOnlyList<TerminalPaneHeader> Headers => TerminalView.SubViews.OfType<TerminalPaneHeader>().ToList();

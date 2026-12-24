@@ -16,6 +16,9 @@ internal sealed class PersistedState
     /// <summary>Sessions panel width in columns. Missing means the default width.</summary>
     public int? SessionsWidth { get; set; }
 
+    /// <summary>Files panel width in columns. Missing means the default width.</summary>
+    public int? FilesWidth { get; set; }
+
     /// <summary>Preview panel width in columns. Missing means the default 40% share.</summary>
     public int? PreviewWidth { get; set; }
 }

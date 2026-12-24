@@ -8,47 +8,69 @@ namespace MyTui.Tests;
 public class WorkspaceLayoutTests
 {
     [Fact]
-    public void NormalLayoutShowsSessionsAndTheTabs()
+    public void NormalLayoutShowsSessionsAndTerminalWithFilesAndPreviewClosed()
     {
-        WorkspaceLayout layout = WorkspaceLayout.Compute(false, false, false, MaximizedPanel.None);
+        WorkspaceLayout layout = WorkspaceLayout.Compute(false, false, false, false, false, MaximizedPanel.None);
 
         Assert.True(layout.SessionsVisible);
         Assert.False(layout.SessionsFill);
         Assert.True(layout.ContentVisible);
-        Assert.True(layout.TabsVisible);
+        Assert.True(layout.TerminalVisible);
+        Assert.False(layout.FilesVisible);
+        Assert.False(layout.FilesFill);
         Assert.False(layout.PreviewVisible);
+        Assert.False(layout.PreviewFill);
     }
 
     [Fact]
     public void HidingSessionsGivesTheContentTheFullWidth()
     {
-        WorkspaceLayout layout = WorkspaceLayout.Compute(true, false, true, MaximizedPanel.None);
+        WorkspaceLayout layout = WorkspaceLayout.Compute(true, false, false, true, true, MaximizedPanel.None);
 
         Assert.False(layout.SessionsVisible);
         Assert.True(layout.ContentVisible);
+        Assert.True(layout.TerminalVisible);
+        Assert.True(layout.FilesVisible);
+        Assert.False(layout.FilesFill);
         Assert.True(layout.PreviewVisible);
         Assert.False(layout.PreviewFill);
     }
 
     [Fact]
-    public void MaximizedContentHidesSessionsAndThePreview()
+    public void MaximizedContentHidesSessionsFilesAndPreview()
     {
-        WorkspaceLayout layout = WorkspaceLayout.Compute(false, false, true, MaximizedPanel.Content);
+        WorkspaceLayout layout = WorkspaceLayout.Compute(false, false, false, true, true, MaximizedPanel.Content);
 
         Assert.False(layout.SessionsVisible);
         Assert.True(layout.ContentVisible);
-        Assert.True(layout.TabsVisible);
+        Assert.True(layout.TerminalVisible);
+        Assert.False(layout.FilesVisible);
         Assert.False(layout.PreviewVisible);
     }
 
     [Fact]
-    public void MaximizedPreviewFillsTheContentAndHidesTheTabs()
+    public void MaximizedFilesFillsTheContentAndHidesSessionsTerminalAndPreview()
     {
-        WorkspaceLayout layout = WorkspaceLayout.Compute(false, false, true, MaximizedPanel.Preview);
+        WorkspaceLayout layout = WorkspaceLayout.Compute(false, false, false, true, true, MaximizedPanel.Files);
 
         Assert.False(layout.SessionsVisible);
         Assert.True(layout.ContentVisible);
-        Assert.False(layout.TabsVisible);
+        Assert.False(layout.TerminalVisible);
+        Assert.True(layout.FilesVisible);
+        Assert.True(layout.FilesFill);
+        Assert.False(layout.PreviewVisible);
+        Assert.False(layout.PreviewFill);
+    }
+
+    [Fact]
+    public void MaximizedPreviewFillsTheContentAndHidesTerminalAndFiles()
+    {
+        WorkspaceLayout layout = WorkspaceLayout.Compute(false, false, false, true, true, MaximizedPanel.Preview);
+
+        Assert.False(layout.SessionsVisible);
+        Assert.True(layout.ContentVisible);
+        Assert.False(layout.TerminalVisible);
+        Assert.False(layout.FilesVisible);
         Assert.True(layout.PreviewVisible);
         Assert.True(layout.PreviewFill);
     }
@@ -56,22 +78,66 @@ public class WorkspaceLayoutTests
     [Fact]
     public void MaximizedSessionsFillsAndHidesTheContent()
     {
-        WorkspaceLayout layout = WorkspaceLayout.Compute(false, false, true, MaximizedPanel.Sessions);
+        WorkspaceLayout layout = WorkspaceLayout.Compute(false, false, false, true, true, MaximizedPanel.Sessions);
 
         Assert.True(layout.SessionsVisible);
         Assert.True(layout.SessionsFill);
         Assert.False(layout.ContentVisible);
+        Assert.False(layout.TerminalVisible);
+        Assert.False(layout.FilesVisible);
         Assert.False(layout.PreviewVisible);
     }
 
     [Fact]
     public void HidingTheContentLeavesSessionsFullWidth()
     {
-        WorkspaceLayout layout = WorkspaceLayout.Compute(false, true, true, MaximizedPanel.None);
+        WorkspaceLayout layout = WorkspaceLayout.Compute(false, true, false, true, true, MaximizedPanel.None);
 
         Assert.True(layout.SessionsVisible);
         Assert.True(layout.SessionsFill);
         Assert.False(layout.ContentVisible);
+    }
+
+    [Fact]
+    public void HidingTerminalLeavesFilesOrPreviewFillingContentOrRevealsSessionsWhenAllClosed()
+    {
+        WorkspaceLayout filesOnly = WorkspaceLayout.Compute(false, false, true, true, false, MaximizedPanel.None);
+        Assert.True(filesOnly.ContentVisible);
+        Assert.False(filesOnly.TerminalVisible);
+        Assert.True(filesOnly.FilesVisible);
+        Assert.True(filesOnly.FilesFill);
+        Assert.False(filesOnly.PreviewVisible);
+
+        WorkspaceLayout filesAndPreview = WorkspaceLayout.Compute(false, false, true, true, true, MaximizedPanel.None);
+        Assert.True(filesAndPreview.ContentVisible);
+        Assert.False(filesAndPreview.TerminalVisible);
+        Assert.True(filesAndPreview.FilesVisible);
+        Assert.False(filesAndPreview.FilesFill);
+        Assert.True(filesAndPreview.PreviewVisible);
+        Assert.False(filesAndPreview.PreviewFill);
+
+        WorkspaceLayout noneOpen = WorkspaceLayout.Compute(true, false, true, false, false, MaximizedPanel.None);
+        Assert.True(noneOpen.SessionsVisible);
+        Assert.True(noneOpen.SessionsFill);
+        Assert.False(noneOpen.ContentVisible);
+    }
+
+    [Theory]
+    [InlineData(100, null, null, 32, 28, 40)]
+    [InlineData(120, 30, 36, 54, 30, 36)]
+    [InlineData(72, null, null, 20, 23, 29)]
+    [InlineData(30, null, null, 10, 10, 10)]
+    public void ContentWidthsDivideTerminalFilesAndPreviewWithoutGaps(
+        int available, int? filesPref, int? previewPref,
+        int expectedTerminal, int expectedFiles, int expectedPreview)
+    {
+        WorkspaceLayout allThree = WorkspaceLayout.Compute(false, false, false, true, true, MaximizedPanel.None);
+        ContentWidths widths = ContentWidths.Compute(allThree, available, filesPref, previewPref);
+
+        Assert.Equal(expectedTerminal, widths.Terminal);
+        Assert.Equal(expectedFiles, widths.Files);
+        Assert.Equal(expectedPreview, widths.Preview);
+        Assert.Equal(available, widths.Terminal + widths.Files + widths.Preview);
     }
 }
 

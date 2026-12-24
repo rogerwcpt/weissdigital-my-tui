@@ -11,6 +11,9 @@ internal sealed class SessionManager
     /// <summary>Saved Sessions panel width. Missing means the default width.</summary>
     internal int? SessionsWidth { get; private set; }
 
+    /// <summary>Saved Files panel width. Missing means the default width.</summary>
+    internal int? FilesWidth { get; private set; }
+
     /// <summary>Saved Preview panel width. Missing means the default 40% share.</summary>
     internal int? PreviewWidth { get; private set; }
 
@@ -43,6 +46,7 @@ internal sealed class SessionManager
             string.Equals(session.Id.ToString("D"), state.LastFocusedSessionId, StringComparison.OrdinalIgnoreCase));
         manager._focused = index >= 0 ? index : 0;
         manager.SessionsWidth = state.SessionsWidth is > 0 ? state.SessionsWidth : null;
+        manager.FilesWidth = state.FilesWidth is > 0 ? state.FilesWidth : null;
         manager.PreviewWidth = state.PreviewWidth is > 0 ? state.PreviewWidth : null;
         return manager;
     }
@@ -221,6 +225,22 @@ internal sealed class SessionManager
         Save();
     }
 
+    internal void SetFilesWidth(int? width)
+    {
+        if (width is <= 0)
+        {
+            width = null;
+        }
+
+        if (width == FilesWidth)
+        {
+            return;
+        }
+
+        FilesWidth = width;
+        Save();
+    }
+
     internal void SetPreviewWidth(int? width)
     {
         if (width is <= 0)
@@ -246,6 +266,7 @@ internal sealed class SessionManager
             LastFocusedSessionId = Focused?.Id.ToString("D"),
             LastFocusedTab = SessionTabNames.Format(Focused?.Tab ?? SessionTab.Terminal),
             SessionsWidth = SessionsWidth,
+            FilesWidth = FilesWidth,
             PreviewWidth = PreviewWidth,
         };
         foreach (Session session in _sessions)

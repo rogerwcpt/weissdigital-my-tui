@@ -144,7 +144,7 @@ public class PreviewRefreshTests
         internal SessionScreen Screen { get; }
         internal string Path { get; }
         internal string Original { get; }
-        internal FrameView Preview => Screen.Content.SubViews.OfType<FrameView>().Single();
+        internal FrameView Preview => Screen.Preview;
         internal PreviewTextView Text => Preview.SubViews.OfType<PreviewTextView>().Single();
         internal PreviewMarkdown Markdown => Preview.SubViews.OfType<PreviewMarkdown>().Single();
         internal View FileView => _markdown ? Markdown : Text;
@@ -159,8 +159,7 @@ public class PreviewRefreshTests
 
         internal void Select(string name)
         {
-            TreeView<FileNode> tree = Screen.Content.SubViews.OfType<Tabs>().Single()
-                .SubViews.SelectMany(view => view.SubViews).OfType<TreeView<FileNode>>().Single();
+            TreeView<FileNode> tree = Screen.Files.SubViews.OfType<TreeView<FileNode>>().Single();
             tree.GoTo(Workspace.Children(_directory, _directory).Single(node => node.Name == name));
             _parent.Layout();
         }

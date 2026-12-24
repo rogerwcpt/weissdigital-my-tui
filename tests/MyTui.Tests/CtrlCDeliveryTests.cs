@@ -194,8 +194,7 @@ public class CtrlCDeliveryTests
         internal SessionScreen Screen { get; }
 
         internal CellGridView Grid =>
-            Screen.Content.SubViews.OfType<Tabs>().Single()
-                .SubViews.SelectMany(view => view.SubViews).OfType<CellGridView>().Single();
+            Screen.Terminal.SubViews.OfType<CellGridView>().Single();
 
         internal void Open()
         {
