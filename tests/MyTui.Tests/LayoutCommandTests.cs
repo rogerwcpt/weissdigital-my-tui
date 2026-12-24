@@ -11,31 +11,61 @@ namespace MyTui.Tests;
 public class LayoutCommandTests
 {
     [Fact]
-    public void F2AndF3ToggleTheVisibleTabAndF4TogglesPreview()
+    public void F2F3AndF4ToggleTerminalFilesAndPreviewIndependently()
     {
         using var workspace = new TestWorkspace();
-        Assert.Equal("Terminal", workspace.Tabs.Value!.Title);
+        Assert.True(workspace.Screen.Terminal.Visible);
+        Assert.False(workspace.Screen.Files.Visible);
+        Assert.False(workspace.Preview.Visible);
 
+        // F3 opens the dedicated Files panel beside Terminal and focuses Files.
+        Assert.True(workspace.Screen.HandleChord(Key.F3, inTerminal: true));
+        Assert.True(workspace.Screen.Content.Visible);
+        Assert.True(workspace.Screen.Terminal.Visible);
+        Assert.True(workspace.Screen.Files.Visible);
+        Assert.True(workspace.Screen.Files.HasFocus);
+        Assert.Equal(workspace.Screen.Terminal.Frame.X + workspace.Screen.Terminal.Frame.Width, workspace.Screen.Files.Frame.X);
+
+        // F3 again hides Files and leaves Terminal open.
+        Assert.True(workspace.Screen.HandleChord(Key.F3));
+        Assert.True(workspace.Screen.Content.Visible);
+        Assert.True(workspace.Screen.Terminal.Visible);
+        Assert.False(workspace.Screen.Files.Visible);
+
+        // F2 hides Terminal; when Files and Preview are closed, Content hides and Sessions fills.
         Assert.True(workspace.Screen.HandleChord(Key.F2, inTerminal: true));
         Assert.False(workspace.Screen.Content.Visible);
 
+        // F3 opens Files even while Terminal is hidden.
         Assert.True(workspace.Screen.HandleChord(Key.F3));
         Assert.True(workspace.Screen.Content.Visible);
-        Assert.Equal("Files", workspace.Tabs.Value!.Title);
-        Assert.True(workspace.Tabs.Value.HasFocus);
+        Assert.False(workspace.Screen.Terminal.Visible);
+        Assert.True(workspace.Screen.Files.Visible);
+        Assert.True(workspace.Screen.Files.HasFocus);
 
+        // F3 closes the last open content panel, hiding Content.
         Assert.True(workspace.Screen.HandleChord(Key.F3));
         Assert.False(workspace.Screen.Content.Visible);
 
+        // Toggle Terminal Panel brings Terminal back.
         workspace.Screen.ExecuteCommand("toggle-terminal");
         Assert.True(workspace.Screen.Content.Visible);
-        Assert.Equal("Terminal", workspace.Tabs.Value!.Title);
+        Assert.True(workspace.Screen.Terminal.Visible);
+        Assert.False(workspace.Screen.Files.Visible);
 
-        Assert.False(workspace.Preview.Visible);
+        // F4 toggles Preview on the right; F3 places Files between Terminal and Preview.
         Assert.True(workspace.Screen.HandleChord(Key.F4));
         Assert.True(workspace.Preview.Visible);
+        Assert.True(workspace.Screen.HandleChord(Key.F3));
+        Assert.True(workspace.Screen.Terminal.Visible);
+        Assert.True(workspace.Screen.Files.Visible);
+        Assert.True(workspace.Preview.Visible);
+        Assert.Equal(workspace.Screen.Terminal.Frame.X + workspace.Screen.Terminal.Frame.Width, workspace.Screen.Files.Frame.X);
+        Assert.Equal(workspace.Screen.Files.Frame.X + workspace.Screen.Files.Frame.Width, workspace.Preview.Frame.X);
+
         Assert.True(workspace.Screen.HandleChord(Key.F4));
         Assert.False(workspace.Preview.Visible);
+        Assert.True(workspace.Screen.Files.Visible);
     }
 
     [Fact]
@@ -53,6 +83,22 @@ public class LayoutCommandTests
         Assert.True(workspace.Screen.HandleChord(Key.F11));
         workspace.AssertDefaultLayout();
 
+        // F11 while Files has focus maximizes Files and hides Sessions, Terminal, and Preview.
+        Assert.True(workspace.Screen.HandleChord(Key.F3));
+        Assert.True(workspace.Screen.Files.HasFocus);
+        Assert.True(workspace.Screen.HandleChord(Key.F11));
+        Assert.False(workspace.Screen.Sessions.Visible);
+        Assert.False(workspace.Screen.Terminal.Visible);
+        Assert.True(workspace.Screen.Files.Visible);
+        Assert.Equal(workspace.Screen.Content.Viewport.Width, workspace.Screen.Files.Frame.Width);
+        Assert.True(Caption(workspace.Screen.Files).Maximized);
+
+        Assert.True(workspace.Screen.HandleChord(Key.F11));
+        Assert.True(workspace.Screen.Sessions.Visible);
+        Assert.True(workspace.Screen.Terminal.Visible);
+        Assert.True(workspace.Screen.Files.Visible);
+        Assert.False(Caption(workspace.Screen.Files).Maximized);
+
         workspace.ResizeSessions();
         workspace.Run("Toggle Preview Panel");
         Assert.True(workspace.Preview.Visible);
@@ -62,6 +108,9 @@ public class LayoutCommandTests
         Assert.True(workspace.Screen.HandleChord(Key.F11, inTerminal: true));
         Assert.False(workspace.Screen.Sessions.Visible);
         Assert.True(workspace.Screen.Content.Visible);
+        Assert.True(workspace.Screen.Terminal.Visible);
+        Assert.False(workspace.Screen.Files.Visible);
+        Assert.False(workspace.Preview.Visible);
         Assert.True(Caption(workspace.Screen.Content).Maximized);
 
         Assert.True(workspace.Screen.HandleChord(Key.F12, inTerminal: true));
@@ -75,22 +124,25 @@ public class LayoutCommandTests
     public void RefreshTerminalOutputShowsTheTerminalAndRequestsARedraw()
     {
         using var workspace = new TestWorkspace();
-        Assert.Equal("Terminal", workspace.Tabs.Value!.Title);
+        Assert.True(workspace.Screen.Terminal.Visible);
         workspace.Grid.Draw();
         Assert.False(workspace.Grid.NeedsDraw);
 
         workspace.Run("Refresh Terminal Output");
-        Assert.Equal("Terminal", workspace.Tabs.Value!.Title);
+        Assert.True(workspace.Screen.Terminal.Visible);
         Assert.True(workspace.Screen.Content.Visible);
         Assert.True(workspace.Grid.NeedsDraw);
 
+        // Hide Terminal while keeping Files open, then refresh Terminal output to bring it back.
         workspace.Run("Show Files");
-        Assert.Equal("Files", workspace.Tabs.Value!.Title);
+        workspace.Run("Toggle Terminal Panel");
+        Assert.False(workspace.Screen.Terminal.Visible);
+        Assert.True(workspace.Screen.Files.Visible);
         workspace.Grid.Draw();
 
         workspace.Run("Refresh Terminal Output");
-        Assert.Equal("Terminal", workspace.Tabs.Value!.Title);
         Assert.True(workspace.Screen.Content.Visible);
+        Assert.True(workspace.Screen.Terminal.Visible);
         Assert.True(workspace.Grid.Visible);
         Assert.True(workspace.Grid.NeedsDraw);
     }
@@ -152,7 +204,7 @@ public class LayoutCommandTests
     }
 
     [Fact]
-    public void CenterPanelCanBeHiddenAndShownWithoutChangingTheTab()
+    public void CenterPanelCanBeHiddenAndShownWithoutLosingOpenFilesPanel()
     {
         using var workspace = new TestWorkspace();
         workspace.Run("Show Files");
@@ -161,6 +213,8 @@ public class LayoutCommandTests
         Assert.False(workspace.Screen.Content.Visible);
         workspace.Screen.ExecuteCommand("center");
         Assert.True(workspace.Screen.Content.Visible);
+        Assert.True(workspace.Screen.Terminal.Visible);
+        Assert.True(workspace.Screen.Files.Visible);
         workspace.Screen.ExecuteCommand("center");
         Assert.True(workspace.Screen.Sessions.Visible);
         Assert.True(workspace.Screen.Sessions.HasFocus);
@@ -168,14 +222,13 @@ public class LayoutCommandTests
         workspace.Run("Toggle Center Panel");
 
         Assert.True(workspace.Screen.Content.Visible);
-        Assert.True(workspace.Tabs.Visible);
-        Assert.Equal("Files", workspace.Tabs.Value!.Title);
-        Assert.True(workspace.Tabs.Value.HasFocus);
-        Assert.Equal(SessionTab.Files, workspace.SavedTab);
+        Assert.True(workspace.Screen.Terminal.Visible);
+        Assert.True(workspace.Screen.Files.Visible);
     }
 
     [Theory]
     [InlineData("Sessions")]
+    [InlineData("Files")]
     [InlineData("Preview")]
     public void CenterPanelCanBeRevealedWhenAnotherPanelIsMaximized(string panel)
     {
@@ -185,12 +238,13 @@ public class LayoutCommandTests
         workspace.Run("Toggle Center Panel");
 
         Assert.True(workspace.Screen.Content.Visible);
-        Assert.True(workspace.Tabs.Visible);
-        Assert.True(workspace.Tabs.Value!.HasFocus);
+        Assert.True(workspace.Screen.Terminal.Visible);
+        Assert.True(workspace.Grid.HasFocus);
     }
 
     [Theory]
     [InlineData("Sessions")]
+    [InlineData("Files")]
     [InlineData("Preview")]
     [InlineData("Center")]
     public void RestoreLayoutClearsHiddenAndMaximizedPanelsAndResetsWidth(string panel)
@@ -206,61 +260,62 @@ public class LayoutCommandTests
         workspace.Run("Restore layout");
 
         workspace.AssertDefaultLayout();
-        Assert.Equal("Files", workspace.Tabs.Value!.Title);
-        Assert.Equal(SessionTab.Files, workspace.SavedTab);
         workspace.Run("Restore layout");
         workspace.AssertDefaultLayout();
     }
 
     [Theory]
-    [InlineData("Sessions", "Show Terminal", "Terminal")]
-    [InlineData("Sessions", "Show Files", "Files")]
-    [InlineData("Preview", "Show Terminal", "Terminal")]
-    [InlineData("Preview", "Show Files", "Files")]
-    public void ShowTabRestoresDefaultLayoutBeforeSelectingAndFocusingTheTab(
-        string panel, string command, string title)
+    [InlineData("Sessions", "Show Terminal")]
+    [InlineData("Sessions", "Show Files")]
+    [InlineData("Preview", "Show Terminal")]
+    [InlineData("Preview", "Show Files")]
+    public void ShowPanelRestoresDefaultLayoutBeforeFocusingTheRequestedPanel(
+        string panel, string command)
     {
-        SessionTab tab = title == "Files" ? SessionTab.Files : SessionTab.Terminal;
+        bool files = command == "Show Files";
         using var workspace = new TestWorkspace();
-        workspace.Run(command == "Show Files" ? "Show Terminal" : "Show Files");
+        workspace.Run(files ? "Show Terminal" : "Show Files");
         workspace.ResizeSessions();
         workspace.Run("Toggle Sessions Panel");
         workspace.Maximize(panel);
 
         workspace.Run(command);
 
-        workspace.AssertDefaultLayout();
-        Assert.Equal(title, workspace.Tabs.Value!.Title);
-        Assert.True(workspace.Tabs.Value.HasFocus);
-        Assert.Equal(tab, workspace.SavedTab);
+        Assert.True(workspace.Screen.Sessions.Visible);
+        Assert.True(workspace.Screen.Content.Visible);
+        Assert.True(workspace.Screen.Terminal.Visible);
+        Assert.Equal(files, workspace.Screen.Files.Visible);
+        Assert.False(workspace.Preview.Visible);
+        Assert.Equal(SessionSplitter.DefaultWidth, workspace.Screen.Sessions.Frame.Width);
+        Assert.True(files ? workspace.Screen.Files.HasFocus : workspace.Grid.HasFocus);
         // Showing a terminal is not the same as starting its process.
         Assert.Null(workspace.Grid.Session);
         workspace.Run(command);
-        Assert.Equal(title, workspace.Tabs.Value.Title);
-        Assert.Equal(tab, workspace.SavedTab);
+        Assert.Equal(files, workspace.Screen.Files.Visible);
     }
 
     [Theory]
-    [InlineData("Show Terminal", "Terminal")]
-    [InlineData("Show Files", "Files")]
-    public void ShowTabRevealsAMinimizedCenterPanel(string command, string title)
+    [InlineData("Show Terminal")]
+    [InlineData("Show Files")]
+    public void ShowPanelRevealsAMinimizedCenterPanel(string command)
     {
+        bool files = command == "Show Files";
         using var workspace = new TestWorkspace();
         workspace.Run("Toggle Center Panel");
 
         workspace.Run(command);
 
         Assert.True(workspace.Screen.Content.Visible);
-        Assert.True(workspace.Tabs.Visible);
-        Assert.Equal(title, workspace.Tabs.Value!.Title);
-        Assert.True(workspace.Tabs.Value.HasFocus);
+        Assert.True(files ? workspace.Screen.Files.Visible : workspace.Screen.Terminal.Visible);
+        Assert.True(files ? workspace.Screen.Files.HasFocus : workspace.Grid.HasFocus);
     }
 
     [Theory]
-    [InlineData("Show Terminal", "Terminal")]
-    [InlineData("Show Files", "Files")]
-    public void ShowTabPreservesTheLayoutWhenTheTabsAreAlreadyVisible(string command, string title)
+    [InlineData("Show Terminal")]
+    [InlineData("Show Files")]
+    public void ShowPanelPreservesTheLayoutWhenContentIsAlreadyVisible(string command)
     {
+        bool files = command == "Show Files";
         using var workspace = new TestWorkspace();
         workspace.ResizeSessions();
         workspace.Run("Toggle Preview Panel");
@@ -269,27 +324,29 @@ public class LayoutCommandTests
 
         Assert.True(workspace.Preview.Visible);
         Assert.Equal(44, workspace.Screen.Sessions.Frame.Width);
-        Assert.Equal(title, workspace.Tabs.Value!.Title);
+        Assert.Equal(files, workspace.Screen.Files.Visible);
         workspace.Run("Toggle Sessions Panel");
         workspace.Run(command);
         Assert.False(workspace.Screen.Sessions.Visible);
         Assert.True(workspace.Preview.Visible);
     }
 
-    [Theory]
-    [InlineData("Show Terminal", "Terminal")]
-    [InlineData("Show Files", "Files")]
-    public void ShowTabPreservesAMaximizedCenterPanel(string command, string title)
+    [Fact]
+    public void ShowTerminalPreservesAMaximizedCenterPanelAndShowFilesUnmaximizesIt()
     {
         using var workspace = new TestWorkspace();
         workspace.Maximize("Center");
 
-        workspace.Run(command);
-
+        workspace.Run("Show Terminal");
         Assert.False(workspace.Screen.Sessions.Visible);
-        Assert.True(workspace.Tabs.Visible);
-        Assert.Equal(title, workspace.Tabs.Value!.Title);
-        Assert.True(workspace.Tabs.Value.HasFocus);
+        Assert.True(workspace.Screen.Terminal.Visible);
+        Assert.False(workspace.Screen.Files.Visible);
+        Assert.True(workspace.Grid.HasFocus);
+
+        workspace.Run("Show Files");
+        Assert.True(workspace.Screen.Terminal.Visible);
+        Assert.True(workspace.Screen.Files.Visible);
+        Assert.True(workspace.Screen.Files.HasFocus);
     }
 
     [Fact]
@@ -317,6 +374,39 @@ public class LayoutCommandTests
             using (var third = new TestWorkspace(directory, createSession: false))
             {
                 third.AssertDefaultLayout();
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void DraggedFilesWidthSurvivesRelaunchUntilRestoreLayout()
+    {
+        string directory = Directory.CreateTempSubdirectory("my-tui-files-width").FullName;
+        try
+        {
+            int dragged;
+            using (var first = new TestWorkspace(directory))
+            {
+                first.Run("Toggle Files Panel");
+                int initial = first.Screen.Files.Frame.Width;
+                first.ResizeFiles(-8);
+                dragged = initial + 8;
+                Assert.Equal(dragged, first.Screen.Files.Frame.Width);
+                Assert.Equal(dragged, SessionManager.Load(first.StatePath).FilesWidth);
+            }
+
+            using (var second = new TestWorkspace(directory, createSession: false))
+            {
+                second.Run("Toggle Files Panel");
+                Assert.Equal(dragged, second.Screen.Files.Frame.Width);
+                second.Run("Restore layout");
+                Assert.Null(SessionManager.Load(second.StatePath).FilesWidth);
+                second.Run("Toggle Files Panel");
+                Assert.Equal(FilesSplitter.DefaultWidth, second.Screen.Files.Frame.Width);
             }
         }
         finally
@@ -384,10 +474,8 @@ public class LayoutCommandTests
         }
 
         internal SessionScreen Screen { get; }
-        internal Tabs Tabs => Screen.Content.SubViews.OfType<Tabs>().Single();
-        internal FrameView Preview => Screen.Content.SubViews.OfType<FrameView>().Single();
-        internal CellGridView Grid => Tabs.SubViews.SelectMany(view => view.SubViews).OfType<CellGridView>().Single();
-        internal SessionTab SavedTab => SessionManager.Load(StatePath).Focused!.Tab;
+        internal FrameView Preview => Screen.Preview;
+        internal CellGridView Grid => Screen.Terminal.SubViews.OfType<CellGridView>().Single();
 
         internal void Run(string title) => Screen.ExecuteCommand(
             Assert.Single(CommandPalette.Matches("", filesActive: true), entry => entry.Title == title).Id);
@@ -398,10 +486,15 @@ public class LayoutCommandTests
             {
                 Run("Toggle Preview Panel");
             }
+            else if (panel == "Files")
+            {
+                Run("Toggle Files Panel");
+            }
 
             FrameView frame = panel switch
             {
                 "Sessions" => Screen.Sessions,
+                "Files" => Screen.Files,
                 "Preview" => Preview,
                 _ => Screen.Content,
             };
@@ -415,6 +508,23 @@ public class LayoutCommandTests
             Send(start, MouseFlags.LeftButtonPressed);
             Send(start with { X = start.X + 16 }, MouseFlags.LeftButtonPressed | MouseFlags.PositionReport);
             Send(start with { X = start.X + 16 }, MouseFlags.LeftButtonReleased);
+
+            void Send(Point point, MouseFlags flags) => border.NewMouseEvent(new Mouse
+            {
+                View = border,
+                ScreenPosition = point,
+                Position = border.ScreenToViewport(point),
+                Flags = flags,
+            });
+        }
+
+        internal void ResizeFiles(int deltaX)
+        {
+            View border = Screen.Files.Border.GetOrCreateView();
+            Point start = border.ViewportToScreen(new Point(0, 5));
+            Send(start, MouseFlags.LeftButtonPressed);
+            Send(start with { X = start.X + deltaX }, MouseFlags.LeftButtonPressed | MouseFlags.PositionReport);
+            Send(start with { X = start.X + deltaX }, MouseFlags.LeftButtonReleased);
 
             void Send(Point point, MouseFlags flags) => border.NewMouseEvent(new Mouse
             {
@@ -446,11 +556,12 @@ public class LayoutCommandTests
         {
             Assert.True(Screen.Sessions.Visible);
             Assert.True(Screen.Content.Visible);
-            Assert.True(Tabs.Visible);
+            Assert.True(Screen.Terminal.Visible);
+            Assert.False(Screen.Files.Visible);
             Assert.False(Preview.Visible);
             Assert.Equal(SessionSplitter.DefaultWidth, Screen.Sessions.Frame.Width);
             Assert.Equal(SessionSplitter.DefaultWidth, Screen.Content.Frame.X);
-            Assert.All(new[] { Screen.Sessions, Screen.Content, Preview }, frame =>
+            Assert.All(new[] { Screen.Sessions, Screen.Content, Screen.Files, Preview }, frame =>
                 Assert.False(frame.Border.GetOrCreateView().SubViews.OfType<PanelCaption>().Single().Maximized));
         }
 

@@ -135,8 +135,8 @@ public class PreviewSplitterTests
         parent.Add(screen.Sessions, screen.Content);
         parent.Layout();
         screen.ExecuteCommand("preview");
-        FrameView preview = screen.Content.SubViews.OfType<FrameView>().Single();
-        Tabs tabs = screen.Content.SubViews.OfType<Tabs>().Single();
+        FrameView preview = screen.Preview;
+        View terminal = screen.Terminal;
         int contentWidth = screen.Content.Viewport.Width;
         int initialPreview = preview.Frame.Width;
 
@@ -148,7 +148,7 @@ public class PreviewSplitterTests
 
         int dragged = initialPreview + 10;
         Assert.Equal(dragged, preview.Frame.Width);
-        Assert.Equal(contentWidth - dragged, tabs.Frame.Width);
+        Assert.Equal(contentWidth - dragged, terminal.Frame.Width);
 
         // Maximizing and restoring Preview preserves the dragged width.
         PanelCaption caption = preview.Border.GetOrCreateView().SubViews.OfType<PanelCaption>().Single();

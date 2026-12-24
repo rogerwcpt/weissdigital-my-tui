@@ -115,14 +115,14 @@ Host terminals and agent CLIs swallow most key chords, so most commands are in t
 | Layout | Maximize/Restore (F11) | Maximize the focused panel or undo its maximization. |
 | Layout | Next Split Terminal (Ctrl+Shift+Right) | Move focus to the next split terminal pane, wrapping around. |
 | Layout | Previous Split Terminal (Ctrl+Shift+Left) | Move focus to the previous split terminal pane, wrapping around. |
-| Layout | Restore layout (F12) | Return to the default layout: Sessions and the center panel visible, Preview closed, Sessions and Preview at their default widths, and split terminal panes equalized. |
-| Layout | Show Files | Show and focus the Files tab; restore the default layout first if Sessions or Preview is maximized. |
-| Layout | Show Terminal | Show and focus the Terminal tab; restore the default layout first if Sessions or Preview is maximized. |
+| Layout | Restore layout (F12) | Return to the default layout: Sessions and Terminal visible, Files and Preview closed, Sessions, Files, and Preview at their default widths, and split terminal panes equalized. |
+| Layout | Show Files | Show and focus the Files panel; restore the default layout first if Sessions or Preview is maximized. |
+| Layout | Show Terminal | Show and focus the Terminal panel; restore the default layout first if Sessions or Preview is maximized. |
 | Layout | Split Terminal | Split the current terminal side-by-side with a new shell started in the session's initial folder. Also available via `[◫]` on the terminal border, with `[×]` to close splits. |
-| Layout | Toggle Center Panel | Hide or show the session's center area containing Terminal and Files. |
-| Layout | Toggle Files Panel (F3) | Show the Files tab, or hide the center panel when Files is already showing. |
+| Layout | Toggle Center Panel | Hide or show the session's center area containing Terminal, Files, and Preview. |
+| Layout | Toggle Files Panel (F3) | Hide or show the dedicated Files panel, always positioned after the last terminal pane and before Preview. |
 | Layout | Toggle Preview Panel (F4) | Toggle the preview panel on the right; it stays open while you use the terminal. |
-| Layout | Toggle Terminal Panel (F2) | Show the Terminal tab, or hide the center panel when Terminal is already showing. |
+| Layout | Toggle Terminal Panel (F2) | Hide or show the Terminal panel. |
 | Layout | Toggle Sessions Panel (F1) | Hide or show the session list. |
 | Files | Copy selected file or folder (F5 in Files) | Copy the selected item into a folder you choose inside the session directory. |
 | Files | Create folder (F7 in Files) | Create a folder inside the selected folder, or beside the selected file. |
@@ -145,7 +145,7 @@ Drag in a preview to select text; releasing copies it, as in the terminal. The c
 
 File previews check for external changes every half second while visible. Text and Markdown refresh without jumping to the top or following appended content. The scroll position is preserved, or clamped to the remaining content if the file becomes shorter.
 
-Drag the vertical border between Sessions and the main panel, or between the main panel and Preview, to resize them. Both widths are kept while you hide or maximize panels, and saved for the next launch. Restore layout returns Sessions and Preview to their default widths and equalizes split terminal panes without closing them. Each panel keeps a minimum width, and the terminal resizes to fit.
+Drag the vertical border between Sessions and the main panel, the left border of Files, or the left border of Preview to resize them. All widths are kept while you hide or maximize panels, and saved for the next launch. Restore layout returns Sessions, Files, and Preview to their default widths and equalizes split terminal panes without closing them. Each panel keeps a minimum width, and the terminal resizes to fit.
 
 Click `[◫]` on the terminal frame border (or run **Split Terminal** from F9) to split the current terminal side-by-side with a fresh shell started in the session's initial folder. Drag the vertical divider between panes to resize them live, and switch focus with **Ctrl+Shift+Left** / **Ctrl+Shift+Right** (wrapping around) or by clicking a pane or its header. Close a split pane with `[×]` on the frame border, the `×` on that pane's header, or **Close Split Terminal** from F9; the last terminal standing in a session cannot be closed.
 
@@ -167,7 +167,7 @@ To run a script, highlight a `.sh` file on macOS/Linux (or a `.ps1`, `.cmd`, `.b
 
 One script can run per session. **Stop script** stops it and its child processes; you can then run it again. Selecting another file returns Preview to file contents; **Show script output** returns to the latest run. Output follows the bottom unless you scroll up or select text, and is capped at 256K characters while the script continues running. Output is plain text, and stdin is closed: use Terminal for interactive scripts. Closing the session or quitting also stops its script. Script output is not saved across app launches.
 
-**Reveal in Finder** selects the Files tab's selected item in macOS Finder. On Windows, **Reveal in Explorer** opens File Explorer with the selected file highlighted (`/select,`) or opens the selected folder. On Linux, **Reveal in File Manager** uses `xdg-open` to open a selected directory or a file's containing directory; selecting the file itself is not portable. With Terminal active, Reveal opens the session's folder instead.
+**Reveal in Finder** selects the Files panel's selected item in macOS Finder. On Windows, **Reveal in Explorer** opens File Explorer with the selected file highlighted (`/select,`) or opens the selected folder. On Linux, **Reveal in File Manager** uses `xdg-open` to open a selected directory or a file's containing directory; selecting the file itself is not portable. With Terminal active, Reveal opens the session's folder instead.
 
 ## Configuration
 

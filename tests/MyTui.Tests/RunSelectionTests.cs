@@ -118,10 +118,9 @@ public class RunSelectionTests
         internal ListView Sessions => Screen.Sessions.SubViews.OfType<ListView>().Single();
         internal string Footer => Screen.Sessions.SubViews.OfType<Label>().Single().Text.ToString()!;
         internal Label CopyToast => Preview.SubViews.OfType<Label>().Single(label => label.Text == " Copied ");
-        internal FrameView Preview => Screen.Content.SubViews.OfType<FrameView>().Single();
+        internal FrameView Preview => Screen.Preview;
         internal PreviewTextView Text => Preview.SubViews.OfType<PreviewTextView>().Single();
-        internal CellGridView Grid => Screen.Content.SubViews.OfType<Tabs>().Single()
-            .SubViews.SelectMany(view => view.SubViews).OfType<CellGridView>().Single();
+        internal CellGridView Grid => Screen.Terminal.SubViews.OfType<CellGridView>().Single();
 
         internal void RunSelectionFromPalette()
         {
@@ -147,8 +146,7 @@ public class RunSelectionTests
 
         internal void Select(string name)
         {
-            TreeView<FileNode> tree = Screen.Content.SubViews.OfType<Tabs>().Single()
-                .SubViews.SelectMany(view => view.SubViews).OfType<TreeView<FileNode>>().Single();
+            TreeView<FileNode> tree = Screen.Files.SubViews.OfType<TreeView<FileNode>>().Single();
             tree.GoTo(Workspace.Children(_directory, _directory).Single(node => node.Name == name));
         }
 

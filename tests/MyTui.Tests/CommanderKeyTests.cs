@@ -424,10 +424,9 @@ public class CommanderKeyTests
         internal string FilePath => Path.Combine(_directory, "notes.txt");
         internal string NestedFilePath => Path.Combine(_directory, "folder", "nested.txt");
         internal ListView SessionsList => Screen.Sessions.SubViews.OfType<ListView>().Single();
-        internal Tabs Tabs => Screen.Content.SubViews.OfType<Tabs>().Single();
-        internal TreeView<FileNode> Tree => Tabs.SubViews.SelectMany(view => view.SubViews).OfType<TreeView<FileNode>>().Single();
-        internal CellGridView Grid => Tabs.SubViews.SelectMany(view => view.SubViews).OfType<CellGridView>().Single();
-        internal FrameView Preview => Screen.Content.SubViews.OfType<FrameView>().Single();
+        internal TreeView<FileNode> Tree => Screen.Files.SubViews.OfType<TreeView<FileNode>>().Single();
+        internal CellGridView Grid => Screen.Terminal.SubViews.OfType<CellGridView>().Single();
+        internal FrameView Preview => Screen.Preview;
         internal PreviewTextView Text => Preview.SubViews.OfType<PreviewTextView>().Single();
 
         internal void Select(string path)
